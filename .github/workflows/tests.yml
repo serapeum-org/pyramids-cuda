@@ -1,0 +1,73 @@
+name: Tests - Suite
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on PRs: a new push to a PR cancels the previous in-progress run
+# instead of letting both compete for the (limited, especially macOS) hosted-runner pool.
+# main is exempt — every commit merged to main must run the full suite independently, so a
+# later merge never cancels an earlier commit's verification. main gets a unique run_id group
+# (never shared, never cancelled); PRs keep the per-ref group with cancel-in-progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  main-package:
+    runs-on: ${{ matrix.os }}
+    # id-token: write is scoped here (not workflow-level) for the Codecov OIDC upload.
+    permissions:
+      contents: read
+      id-token: write
+    # Bound a hung test so the job fails in minutes instead of running to GitHub's 6-hour
+    # default; the full matrix completes well under this.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The CPU floor across every supported Python. CI has no NVIDIA GPU, so the `main` task
+        # deselects the `gpu`-marked tests (`-m 'not gpu'`); the GPU kernels are exercised locally and,
+        # once a GPU runner exists, in a separate gpu-tagged job.
+        environment: [py311, py312, py313, py314, py315]
+
+    steps:
+      # No fetch-depth: the test suite reads the working tree, not git history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        with:
+          environments: ${{ matrix.environment }}
+          activate-environment: ${{ matrix.environment }}
+          cache: true
+          version: v0.84.2
+
+      # The `main` task runs the suite with coverage (--cov-report=xml); --locked asserts the
+      # committed pixi.lock matches pyproject (catches a drifted lock at setup).
+      - name: Run tests with coverage
+        env:
+          MPLBACKEND: Agg
+        run: pixi run --locked -e ${{ matrix.environment }} main
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+
+      - name: Test Jupyter notebooks
+        # rc 4 (usage/collection error) and 5 (no tests collected) are tolerated: there are no
+        # example notebooks yet, so `pixi run notebooks` collects nothing — a no-op until a
+        # docs/examples tree lands. Any real nbval failure still exits non-zero and fails the job.
+        shell: bash
+        run: |
+          set +e
+          pixi run -e ${{ matrix.environment }} notebooks
+          rc=$?
+          if [ $rc -eq 4 ] || [ $rc -eq 5 ]; then exit 0; fi
+          exit $rc
