@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+build/
+dist/
+.eggs/
+
+# Environments. .pixi/ holds machine-local state (including a detached-environments pointer to an
+# absolute local path), so it is never shared; the solved env itself lives outside the repo.
+.pixi/
+.venv/
+venv/
+env/
+
+# Tooling caches
+.pytest_cache/
+.benchmarks/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Built MkDocs site (mkdocs build / mike deploy output)
+site/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Project memory — local notes, never part of the package's history.
+CLAUDE.md
