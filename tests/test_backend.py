@@ -11,6 +11,7 @@ import importlib.metadata
 import pytest
 
 import pyramids_cuda
+from pyramids_cuda import _device
 from pyramids_cuda.backend import API_VERSION, CudaGpuBackend, backend
 
 
@@ -61,3 +62,26 @@ def test_is_available_true_on_a_real_device():
     """On a machine with a CUDA device, the gate is actually on (skipped where none exists)."""
     assert backend.is_available() is True
     assert backend.device_info()["device_count"] >= 1
+
+
+def test_public_names_all_resolve():
+    """Every name `__all__` advertises is actually importable from the package."""
+    missing = [
+        name for name in pyramids_cuda.__all__ if not hasattr(pyramids_cuda, name)
+    ]
+    assert not missing, (
+        f"__all__ advertises names the package does not define: {missing}"
+    )
+
+
+def test_is_gpu_available_is_the_device_probe():
+    """The public alias is the device probe itself, not a copy that can drift from it."""
+    assert pyramids_cuda.is_gpu_available is _device.is_available
+    assert isinstance(pyramids_cuda.is_gpu_available(), bool)
+
+
+def test_version_is_resolved_from_installed_metadata():
+    """`__version__` comes from the distribution, so it is never the "unknown" fallback here."""
+    assert isinstance(pyramids_cuda.__version__, str)
+    assert pyramids_cuda.__version__
+    assert pyramids_cuda.__version__ != "unknown"
