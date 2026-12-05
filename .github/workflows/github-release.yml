@@ -165,9 +165,10 @@ jobs:
   # shipping. It is also the only gate on the CuPy requirement's platform marker.
   pure-wheel-test:
     needs: prepare
-    # zizmor prefers a `$/...` self-reference, which is not in GitHub's documented syntax; `./...`
-    # is the documented same-repo form and what pyramids-core and pyramids-mesh both use.
-    uses: ./.github/workflows/pure-wheel-test.yml # zizmor: ignore[self-repository]
+    # `$/` is GitHub's self-repository syntax and the recommended form for a same-repo reusable
+    # workflow: it resolves to THIS run's commit and counts as a pin, which plain `./` does not.
+    # Not available on GitHub Enterprise Server; this repo is github.com-only.
+    uses: $/.github/workflows/pure-wheel-test.yml
     with:
       branch: ${{ needs.prepare.outputs.branch }}
 
