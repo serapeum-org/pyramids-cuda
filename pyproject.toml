@@ -23,43 +23,18 @@ classifiers = [
     "Intended Audience :: Developers",
 ]
 
-# No GDAL here: the plugin inherits pyramids-core's vendored GDAL (constraint C2). Declaring GDAL
-# would risk a second, ABI-mismatched libgdal on the path.
-#
-# CuPy is deliberately NOT a core dependency: its wheels are CUDA-version- and platform-specific
-# (NVIDIA-only, x86_64/aarch64), so a hard dependency would make `pip install pyramids-cuda` fail on
-# every machine without a matching CUDA runtime. It is an optional extra (`[cuda12]` / `[cuda11]`),
-# imported lazily, so a bare install imports cleanly and the GPU path raises a branded
-# "install pyramids-cuda[cuda12]" hint rather than an ImportError.
+# No GDAL: the plugin inherits pyramids-core's vendored copy, and a second libgdal would ABI-clash.
 dependencies = [
-    # 0.84.0 is the current published core — it ships the per-pixel CPU analytics this backend will
-    # accelerate (focal/terrain, sens_slope, mann_kendall, harmonic). The `pyramids.gpu_backend`
-    # entry-point seam + `require_gpu_backend()` resolver this plugin targets (Option B; see
-    # planning/cuda/feasibility.md §3.2 in pyramids-core) are NOT in core yet. The scaffold only
-    # registers the entry point, so this floor stays at the resolvable 0.84.0; BUMP it to the first
-    # release that actually ships the seam, before any kernel here calls it.
+    # Bump this to the first core release shipping the pyramids.gpu_backend seam, before a kernel calls it.
     "pyramids-core>=0.84.0",
     "numpy>=2.0.0",
 ]
 
 [project.optional-dependencies]
-# The CUDA runtime for the GPU kernels — PEP 621 extras, and ALSO how the GPU gets into the pixi `dev`
-# environment: pixi derives a feature from each extra, so the environments table composes `cuda12`
-# directly and nothing GPU-related needs a tool-specific dependency table.
-#
-# Pick the extra matching the installed NVIDIA driver: `cuda12` for CUDA 12.x / 13.x (the common case),
-# `cuda11` for the 11.x line. Both pull pre-built CuPy wheels that bundle the CUDA runtime, so no
-# separate CUDA Toolkit / nvcc install is needed.
-#
-# The PEP 508 marker is what keeps this installable everywhere. CuPy publishes wheels only for
-# manylinux x86_64/aarch64 and win_amd64 — there is NO macOS wheel at all, and none for win-arm64. The
-# marker excludes darwin and narrows to the three architectures that have wheels, so:
-#   - `pip install 'pyramids-cuda[cuda12]'` on a Mac installs cleanly and reports no device, instead
-#     of failing to resolve;
-#   - the pixi lock stays solvable on osx-64 / osx-arm64 with no per-target table.
-# `in` on a marker is a SUBSTRING test, so the quoted list must keep the exact wheel spellings
-# ('AMD64' is Windows', 'aarch64' is manylinux's); 'ARM64' and macOS 'arm64' are not substrings of it.
-# One gap no marker can express: musllinux, which CuPy also skips — Alpine users build CuPy themselves.
+# Pick the extra matching the NVIDIA driver: cuda12 for CUDA 12.x/13.x, cuda11 for 11.x. pixi derives a
+# feature from each extra, so the dev environment composes cuda12 rather than declaring CuPy itself.
+# The marker is required: CuPy ships no macOS or win-arm64 wheel. `in` is a SUBSTRING test, so keep the
+# exact wheel spellings.
 cuda12 = [
     "cupy-cuda12x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
 ]
@@ -67,11 +42,8 @@ cuda11 = [
     "cupy-cuda11x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
 ]
 
-# How pyramids-core discovers this backend. core's `require_gpu_backend()` resolves the
-# `pyramids.gpu_backend` group and routes GPU-offloadable kernels (focal/terrain, the compute-bound
-# cube reductions) to the object below. This is the NEW seam Option B adds to core; it is deliberately
-# separate from `pyramids.compute_backend` (the lazy/dask seam), whose `runtime_checkable` protocol a
-# GPU-only backend cannot satisfy.
+# The seam core resolves. Deliberately not `pyramids.compute_backend`, whose runtime_checkable protocol
+# demands the full lazy surface and would silently drop a GPU-only backend.
 [project.entry-points."pyramids.gpu_backend"]
 cuda = "pyramids_cuda.backend:backend"
 
@@ -87,11 +59,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-# Pure Python: one universal `py3-none-any` wheel serves every interpreter and platform. There is NO
-# native build here (no cibuildwheel, no setup.py wheel-tagging, no vendored GDAL driver) — that is
-# the whole difference from pyramids-lazy, which vendors a compiled OGR-Parquet driver. CuPy, the only
-# GPU-native component, is an installed extra, never bundled.
-
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
@@ -101,29 +68,19 @@ dev = [
     "coverage",
     "mypy>=1.11.0",
     "ruff>=0.15.22",
-    # Docstring gate. Pinned to the version the pre-commit `pydocstyle` hook uses so
-    # `pixi run -e dev pydocstyle` matches what the hook and CI enforce.
+    # Pinned to the version the pre-commit pydocstyle hook uses, so local runs match CI.
     "pydocstyle==6.3.0",
     "nbval>=0.11.0",
     "pre-commit>=3.7.1",
     "pre-commit-hooks>=4.6.0",
-    # The CPU reference the focal benchmark measures the GPU against: `benchmarks/bench_focal.py`
-    # imports scipy.ndimage beside cupyx.scipy.ndimage. It already arrives transitively (pyramids-core
-    # declares scipy>=1.10.0), so this is not what puts it in the environment — it makes a direct
-    # import a direct dependency, so the harness cannot break silently if core ever drops scipy. Not
-    # a runtime dependency of the package; nothing in src/ imports it.
+    # The CPU reference benchmarks/bench_focal.py measures the GPU against.
     "scipy>=1.10.0",
-    # `pip` so `python -m pip freeze` works in the conda-based pixi envs — the pip-audit workflow
-    # relies on it, and a bare conda env does not ship pip.
+    # The pip-audit workflow runs `python -m pip freeze`; a bare conda env ships no pip.
     "pip",
-    # Release tooling (driven from the pixi `cz-bump` / `build-dist` / `publish-pypi` tasks
-    # and the github-release / pypi-release workflows).
     "commitizen>=4.8.4",
     "build>=1.0.0",
     "twine>=5.0.0",
 ]
-# The MkDocs + mike documentation stack. Resolved by the `docs` pixi environment and the
-# github-pages-mkdocs workflow; mirrors pyramids-lazy. The site lives at `mkdocs.yml` + `docs/`.
 docs = [
     "mkdocs>=1.5.3",
     "mkdocs-material>=9.5.3",
@@ -139,9 +96,7 @@ docs = [
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
-# macOS floor 14.0 so the pyproj cp311 arm64 wheel (tagged macosx_14_0) resolves instead of its sdist,
-# matching pyramids-lazy. The GPU path is NVIDIA/Linux-x86_64-and-Windows in practice, but the CPU
-# floor (the package imports and its parity scaffolding run) is kept portable across every platform.
+# macOS floor 14.0 so the pyproj cp311 arm64 wheel (tagged macosx_14_0) resolves instead of its sdist.
 platforms = [
     "win-64",
     "linux-64",
@@ -149,18 +104,13 @@ platforms = [
     { platform = "osx-arm64", macos = "14.0" },
 ]
 
-# numpy from conda-forge (the org pattern; conda-forge has the cp315 build PyPI still lacks).
-# pyramids-core itself is a PyPI dependency (it vendors its own GDAL in the wheel), pulled by the
-# editable self-install below. CuPy is NOT a conda dependency: the CPU floor must solve on every
-# platform including macOS/arm64, where no CUDA exists — so CuPy stays a PyPI extra, installed only in
-# the `gpu` environment.
+# numpy from conda-forge: it has the cp315 build PyPI still lacks.
 [tool.pixi.dependencies]
 python = ">=3.11,<3.16"
 numpy = ">=2.0.0"
 
-# Interpreter pins, one feature per supported Python so CI can run a per-version matrix. 3.13/3.14/3.15
-# carry a build glob excluding the free-threaded interpreter (conda build string `_cp313t` etc.), which
-# ships no matching stack; the plain `_cp31N` glob anchors on the non-free-threaded build.
+# One feature per supported Python, for the CI matrix. The 3.13+ build globs exclude the free-threaded
+# interpreter (`_cp313t`), which has no matching conda stack.
 [tool.pixi.feature.py311.dependencies]
 python = "3.11.*"
 [tool.pixi.feature.py312.dependencies]
@@ -176,19 +126,9 @@ python = { version = "3.15.*", build = "*_cp315" }
 pyramids-cuda = { path = ".", editable = true }
 
 [tool.pixi.environments]
-# `dev` is the GPU-capable development environment. `cuda12` here is the PEP 621 extra above — pixi
-# derives a feature from every extra and every PEP 735 dependency group, which is also where `dev` and
-# `docs` come from — so composing it installs CuPy on the platforms its marker allows, and `test-all`
-# and the benchmarks run here directly on a machine with an NVIDIA card.
-#
-# It is PINNED to 3.14 rather than floating to the newest Python: CuPy's wheels stop at cp314, so a
-# floating `dev` lands on 3.15 and the GPU half silently cannot install. 3.14 is the newest
-# CuPy-supported interpreter. (The py315 leg still covers 3.15 as a CPU-only CI target.)
-#
-# `cuda12` is composed into `dev` ONLY, never into the py311..py315 legs: those are the CI matrix and
-# the hosted runners have no NVIDIA device, so pulling a ~99 MB wheel into every cell would buy
-# nothing. `docs` adds the MkDocs stack in its own solve-group so the docs libraries never perturb the
-# test locks.
+# dev is the GPU environment. Pinned to 3.14, not floating: CuPy's wheels stop at cp314, so a floating
+# dev lands on 3.15 and the GPU half cannot install. cuda12 stays out of the py3XX legs — those are the
+# CI matrix and the runners have no device.
 dev = { features = ["dev", "cuda12", "py314"], solve-group = "dev" }
 py311 = { features = ["dev", "py311"], solve-group = "py311" }
 py312 = { features = ["dev", "py312"], solve-group = "py312" }
@@ -197,22 +137,16 @@ py314 = { features = ["dev", "py314"], solve-group = "py314" }
 py315 = { features = ["dev", "py315"], solve-group = "py315" }
 docs = { features = ["dev", "docs"], solve-group = "docs" }
 
-# Workspace-level, so every environment gets them. (Tasks are the one thing here with no PEP
-# equivalent — no standard describes a runnable command — so they stay under [tool.pixi]; keeping them
-# at the workspace level rather than on a feature is what lets the CI matrix call `main` in py311..py315
-# without each leg having to compose a task-carrying feature.)
 [tool.pixi.tasks]
 test = { cmd = "pytest -vvv", description = "Run the test suite" }
-# main / test-all: coverage-producing runs (XML for Codecov, term-missing for local reading),
-# mirroring the shared pixi task names across the org's repos. `not gpu` keeps the CPU CI floor green
-# on a runner with no NVIDIA device; `not live` drops network tests.
+# `not gpu` keeps the CPU CI floor green on a runner with no NVIDIA device.
 main = { cmd = "pytest -vvv --cov=src/pyramids_cuda -m 'not live and not gpu' --cov-report=xml", description = "Run the main (CPU) test suite with coverage" }
 test-all = { cmd = "pytest -vvv --cov=src/pyramids_cuda --cov-report=xml --cov-report=term-missing", description = "Run the whole suite with coverage (needs a GPU for the gpu-marked tests)" }
 lint = { cmd = "ruff check . && ruff format --check .", description = "Lint and format check" }
 pydocstyle = { cmd = "pydocstyle --convention=google --add-ignore=D403 src/pyramids_cuda", description = "Docstring style check" }
 precommit = { cmd = "pre-commit run --all-files", description = "Run all pre-commit hooks" }
 typecheck = { cmd = "mypy", description = "Type-check the package" }
-# No notebooks yet; the task is wired for parity and runs once docs/examples exists.
+# Collects nothing until docs/examples exists; tests.yml tolerates its empty-collection exit codes.
 notebooks = { cmd = "pytest --nbval --nbval-lax --verbose docs/examples", description = "Execute example notebooks" }
 build-dist = { cmd = "python -m build", description = "Build sdist and wheel for PyPI" }
 publish-pypi = { cmd = "twine upload --non-interactive --repository pypi dist/*", depends-on = ["build-dist"], description = "Build and upload to PyPI" }
@@ -220,12 +154,11 @@ cz-changelog = { cmd = "cz changelog", description = "Generate the changelog wit
 cz-bump = { cmd = "cz bump", description = "Bump the version with commitizen" }
 
 [tool.pytest.ini_options]
-# "." makes the `tests` support package importable (the suite uses `from tests._marks import ...`);
-# "src" exposes `pyramids_cuda`.
+# "." makes the `tests` support package importable (`from tests._marks import ...`).
 pythonpath = [".", "src"]
 testpaths = ["tests"]
 faulthandler_timeout = 300
-# Abort (and fail) a hung run rather than only dumping tracebacks.
+# Fail a hung run rather than only dumping tracebacks.
 faulthandler_exit_on_timeout = true
 markers = [
     "core: CPU-only test (auto-applied when no other marker is present)",
@@ -236,19 +169,16 @@ markers = [
 ]
 
 [tool.pydocstyle]
-# Google-style docstrings; D403 relaxed to match the pre-commit pydocstyle hook's args.
+# D403 relaxed to match the pre-commit pydocstyle hook's args.
 convention = "google"
 add_ignore = "D403"
 match = '(?!test_).*\.py'
 
 [tool.bandit]
-# ci/ etc. are non-shipped build tooling run with trusted fixed commands.
 exclude_dirs = ["ci", "tests", "examples", "scripts", "planning", "docs"]
 skips = ["B101"]
 
 [tool.coverage.run]
-# Branch coverage, measured wherever the suite runs (the pixi tasks and the pre-commit
-# pytest-check hook alike), not just line coverage.
 branch = true
 source = ["src/pyramids_cuda"]
 
@@ -279,7 +209,7 @@ python_version = "3.12"
 mypy_path = "src"
 packages = ["pyramids_cuda"]
 explicit_package_bases = true
-# pyramids-core is reached as an optional peer; missing third-party stubs (incl. cupy) collapse to Any.
+# pyramids-core is an optional peer; missing third-party stubs (incl. cupy) collapse to Any.
 ignore_missing_imports = true
 disallow_untyped_defs = false
 check_untyped_defs = true
