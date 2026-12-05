@@ -67,5 +67,8 @@ jobs:
           pypi-username: __token__
           pypi-password: ${{ secrets.PYPI_PUBLISH }}
           package-manager: 'pixi'
+          # Pin pixi, as every other workflow does. Left unset it floats to the newest release, and
+          # this is the least recoverable step in the chain: a PyPI version cannot be re-uploaded.
+          package-manager-version: 'v0.84.2'
           install-groups: 'dev'
           verify-lock: 'false'

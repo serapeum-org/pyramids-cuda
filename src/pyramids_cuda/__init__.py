@@ -7,12 +7,13 @@ offload its compute-bound kernels (large-raster focal/terrain, the ``sens_slope`
 ``harmonic`` cube reductions) to an NVIDIA GPU — while CuPy and the CUDA runtime stay out of a bare
 ``pyramids-core`` install, which is the point of shipping this as a separate distribution.
 
-Discovery works two ways, both resolving to the same singleton :data:`backend`:
+Core does not ship the ``pyramids.gpu_backend`` seam yet, so nothing resolves this backend today.
+Two routes are in place for when it does, both returning the same singleton :data:`backend`:
 
-* the ``pyramids.gpu_backend`` entry point (``pyramids_cuda.backend:backend``), the path core
-  prefers; and
-* :func:`get_gpu_backend`, the first-party fallback core calls by name when no entry point is
-  registered (e.g. an editable checkout on ``PYTHONPATH`` with no installed metadata).
+* the ``pyramids.gpu_backend`` entry point (``pyramids_cuda.backend:backend``), the route core is
+  expected to prefer; and
+* :func:`get_gpu_backend`, a first-party fallback callable by name when no entry point is registered
+  (e.g. an editable checkout on ``PYTHONPATH`` with no installed metadata).
 
 See ``pyramids-core/planning/cuda/feasibility.md`` for the applicability analysis, the Option-B seam
 design, and the benchmark-first sequencing this repo follows.

@@ -6,11 +6,11 @@ name: github-release
 # `prepare` runs first and resolves the ONE branch everything else uses; leave the `release-branch`
 # input empty and it creates one from the tip of main.
 #
-# EVERY TAG THIS WORKFLOW CUTS IS ORPHANED OFF MAIN. main's ruleset allows only squash merges and
-# requires a review, so this workflow cannot land the release PR, and the squash that lands it
-# rewrites the SHA — leaving the tag on a commit that is not an ancestor of main (check with
-# `git merge-base --is-ancestor <tag> origin/main`). Whether admin ruleset bypass would lift the
-# squash-only restriction is UNTESTED; see #29/#51 before assuming a merge commit is available.
+# WHERE THE TAG ENDS UP depends on how the release PR is merged. A squash rewrites the commit SHA and
+# leaves the tag on a commit that is not an ancestor of main; a merge commit keeps it reachable. Check
+# with `git merge-base --is-ancestor <tag> origin/main`. This repo has no branch ruleset and all three
+# merge methods are enabled, so a merge commit IS available — prefer it when cutting a release, or
+# accept the orphaned tag knowingly.
 #
 # Two ways a green run still publishes nothing to PyPI. A DRAFT dispatch: pypi-release.yml fires on
 # `release: published`, which a draft Release never emits, while the bump, tag, changelog and PR all
@@ -246,8 +246,8 @@ jobs:
       # PyPI publishing is pypi-release.yml, triggered by `release: published` -- which a draft
       # Release never emits, so a draft dispatch cuts the tag without publishing.
 
-      # Auto-merge is DISABLED: main allows squash-only merges and requires a review, so the
-      # workflow cannot land this unattended. Merge it by hand (see #29).
+      # Auto-merge is DISABLED: the release PR is reviewed and merged by hand, so a bad bump never
+      # lands unattended.
       - name: Open the release PR into main (merge manually)
         # Non-fatal by design: the tag and GitHub Release already exist by now, so a red step here
         # would block an otherwise complete release from publishing.
@@ -271,7 +271,7 @@ jobs:
           TITLE="release: land ${VERSION:-the version bump, changelog and tag} on main"
 
           # Recovery for a failed release is a fresh DISPATCH, never GitHub's "Re-run failed jobs":
-          # a re-run re-invokes commitizen on the already-bumped branch and double-bumps (#29).
+          # a re-run re-invokes commitizen on the already-bumped branch and double-bumps.
           # `--state open` matters: `gh pr view <branch>` also resolves CLOSED and MERGED PRs, so a
           # branch that carried an earlier PR would look like it already has one and the release
           # would finish with nothing to merge.
@@ -285,9 +285,9 @@ jobs:
           else
             BODY="$(printf '%s\n\n%s\n%s\n%s\n' \
               "Automated release PR. The tag was cut on \`$HEAD_BRANCH\`; merge it into main MANUALLY." \
-              "NOTE: main allows squash merges only, and the squash rewrites the commit SHA, so the" \
-              "tag will NOT be an ancestor of main once this lands. That is the known, expected" \
-              "outcome today -- see #29 for the fix. Do not wait for a merge-commit option.")"
+              "NOTE: merging this as a SQUASH rewrites the commit SHA and leaves the tag off main's" \
+              "history. A merge commit keeps the tag reachable, and this repo allows one. Verify with" \
+              "git merge-base --is-ancestor <tag> origin/main, then delete this branch.")"
             if ! gh pr create \
               --base main \
               --head "$HEAD_BRANCH" \
@@ -301,8 +301,8 @@ jobs:
           echo "Release PR for ${HEAD_BRANCH} is open; merge it manually into main."
 
       # No branch-delete step while auto-merge is off: success() is now reached just by opening the
-      # PR, so deleting here would pull the branch out from under it. The repo's
-      # delete_branch_on_merge handles it after the manual merge.
+      # PR, so deleting here would pull the branch out from under it. This repo does NOT enable
+      # delete_branch_on_merge, so delete the release branch by hand after merging.
 
   # Delete the branch `prepare` created when a release fails or is cancelled BEFORE the tag was cut.
   # Deletes only when this run created it, no open PR targets it, and its tip carries no tag (that

@@ -165,7 +165,7 @@ markers = [
 ]
 
 [tool.pydocstyle]
-# D403 relaxed to match the pre-commit pydocstyle hook's args.
+# D403 relaxed: "Returns" etc. open many docstrings here and reading them as a mood is noise.
 convention = "google"
 add_ignore = "D403"
 match = '(?!test_).*\.py'

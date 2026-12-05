@@ -5,10 +5,8 @@ name: Deploy MkDocs
 # never publishes, since a per-PR deploy would commit a whole site to the shared gh-pages branch.
 # Needs the ACTIONS_DEPLOY_TOKEN secret; mike creates gh-pages on the first successful run.
 
-# Least privilege by default, as in core: a pull request now triggers this workflow, so the
-# top-level grant is read-only and the two jobs that actually push to `gh-pages` ask for write
-# themselves. Before this, `build-strict` -- the one job a pull request reaches -- inherited
-# `contents: write` + `pages: write` it never needed.
+# Least privilege: the top-level grant is read-only, and the two jobs that push to `gh-pages` ask
+# for write themselves, so the one job a pull request reaches gets nothing it does not need.
 permissions:
   contents: read
 
@@ -31,10 +29,9 @@ on:
     workflows: ['github-release']
     types: [completed]
 
-# Same idiom as bundle-pypi-wheels.yml: a push, a release and a workflow_run each get the unique
-# `run_id` group so a merge or a release is always built to completion, while pull_request runs
-# share a per-branch group and cancel. Without this, every push to a PR left its predecessor's
-# gate running -- five overlapping runs were observed on this PR before it was added.
+# A push, a release and a workflow_run each get a unique `run_id` group, so a merge or a release is
+# always built to completion; pull_request runs share a per-branch group and cancel, so a new push
+# does not leave its predecessor's gate running.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
