@@ -19,7 +19,7 @@ HAS_GPU = _device.is_available()
 # `tests/conftest.py` to every `@pytest.mark.gpu` / `@pytest.mark.parity` test.
 requires_gpu = pytest.mark.skipif(
     not HAS_GPU,
-    reason="no usable CUDA device (install a [cuda*] extra and run on an NVIDIA GPU)",
+    reason="no usable CUDA device (needs an NVIDIA GPU and a platform with a CuPy wheel)",
 )
 
 # Marker-name → skip-decorator mapping consumed by the collection hook.

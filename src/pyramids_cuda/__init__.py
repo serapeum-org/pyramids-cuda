@@ -2,10 +2,10 @@
 
 This package implements the GPU-backend contract that ``pyramids-core`` will publish and registers it
 under the ``pyramids.gpu_backend`` entry-point group (Option B — a seam separate from the lazy/dask
-``pyramids.compute_backend`` group). Installing ``pyramids-cuda`` alongside ``pyramids-core``, with a
-``[cuda12]`` / ``[cuda11]`` extra for the CuPy runtime, lets core offload its compute-bound kernels
-(large-raster focal/terrain, the ``sens_slope`` / ``mann_kendall`` / ``harmonic`` cube reductions) to
-an NVIDIA GPU — without CuPy or any CUDA dependency entering a bare ``pyramids-core`` install.
+``pyramids.compute_backend`` group). Installing ``pyramids-cuda`` alongside ``pyramids-core`` lets core
+offload its compute-bound kernels (large-raster focal/terrain, the ``sens_slope`` / ``mann_kendall`` /
+``harmonic`` cube reductions) to an NVIDIA GPU — while CuPy and the CUDA runtime stay out of a bare
+``pyramids-core`` install, which is the point of shipping this as a separate distribution.
 
 Discovery works two ways, both resolving to the same singleton :data:`backend`:
 

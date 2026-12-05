@@ -12,12 +12,12 @@ from pyramids_cuda._optional import CudaExtraNotInstalled, cuda_hint, import_cup
 _HAS_CUPY = importlib.util.find_spec("cupy") is not None
 
 
-def test_cuda_hint_keeps_the_lead_and_names_both_extras():
-    """The hint preserves the lead verbatim and names the two install extras."""
+def test_cuda_hint_keeps_the_lead_and_names_both_wheels():
+    """The hint preserves the lead verbatim and names both CuPy wheels."""
     hint = cuda_hint("The GPU path requires 'cupy'.")
     assert hint.startswith("The GPU path requires 'cupy'.")
-    assert "pyramids-cuda[cuda12]" in hint
-    assert "pyramids-cuda[cuda11]" in hint
+    assert "cupy-cuda12x" in hint
+    assert "cupy-cuda11x" in hint
 
 
 def test_not_installed_error_is_a_modulenotfound_subclass():
@@ -29,11 +29,11 @@ def test_not_installed_error_is_a_modulenotfound_subclass():
     _HAS_CUPY, reason="cupy is installed; the absent-path branch cannot be exercised"
 )
 def test_import_cupy_raises_branded_when_absent():
-    """Without cupy, the guard raises the branded error naming the extras, not a bare ImportError."""
+    """Without cupy, the guard raises the branded error naming the wheel, not a bare ImportError."""
     with pytest.raises(CudaExtraNotInstalled) as excinfo:
         import_cupy()
     assert "cupy" in str(excinfo.value)
-    assert "pyramids-cuda[cuda12]" in str(excinfo.value)
+    assert "cupy-cuda12x" in str(excinfo.value)
 
 
 @pytest.mark.skipif(not _HAS_CUPY, reason="cupy not installed")

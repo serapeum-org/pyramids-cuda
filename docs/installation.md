@@ -1,18 +1,30 @@
 # Installation
 
 ```bash
-# the plugin + the CUDA runtime matching your NVIDIA driver
-pip install 'pyramids-cuda[cuda12]'   # CUDA 12.x / 13.x drivers (the common case)
-pip install 'pyramids-cuda[cuda11]'   # CUDA 11.x drivers
+pip install pyramids-cuda
 ```
 
-The `[cuda12]` / `[cuda11]` extras pull the pre-built CuPy wheels, which bundle the CUDA runtime — no
-separate CUDA Toolkit or `nvcc` install is needed. Pick the one matching your driver; `nvidia-smi`
-prints the maximum CUDA version it supports.
+CuPy (`cupy-cuda12x`) is a **main dependency**, so that single command gives you a working GPU path —
+there is no extra to opt into. The CuPy wheels bundle the CUDA runtime, so no separate CUDA Toolkit or
+`nvcc` install is needed, and `cuda12x` serves CUDA 12.x and 13.x drivers, which is every current one.
+`nvidia-smi` prints the maximum CUDA version your driver supports.
 
-CuPy is an **optional extra, never a hard dependency**: a bare `pip install pyramids-cuda` imports
-cleanly on a machine with no GPU and reports no device, so the package can sit in an environment that
-does not always have CUDA.
+## CUDA 11 drivers
+
+A dependency can only be replaced, not selected — a `cuda11` extra would leave `cupy-cuda12x` installed
+alongside it, putting two conflicting CUDA runtimes in one environment. So the 11.x line is a swap:
+
+```bash
+pip install pyramids-cuda
+pip install --force-reinstall 'cupy-cuda11x>=13'
+```
+
+## Platforms without a CuPy wheel
+
+CuPy publishes no macOS wheel at all, none for win-arm64, and none past cp314. A PEP 508 marker on the
+CuPy requirement tracks exactly that, so on those platforms `pip install pyramids-cuda` still succeeds:
+the package imports, reports no device, and a GPU call raises a hint naming the wheel. That keeps
+`pyramids-cuda` installable as a transitive dependency of something else on a Mac.
 
 ## Development environment (pixi)
 
@@ -24,15 +36,14 @@ pixi run -e dev lint         # ruff check + format
 pixi run -e dev typecheck    # mypy
 ```
 
-`dev` is the only environment you need: on `win-64` and `linux-64` it already includes the CuPy
-runtime, so on a machine with an NVIDIA card the `gpu`-marked tests and the benchmarks run with no
-extra install step. This is a GPU backend, so its development environment is GPU-capable by default.
+`dev` is the only environment you need: because CuPy is a main dependency, the editable self-install
+brings it in wherever a wheel exists, so on a machine with an NVIDIA card the `gpu`-marked tests and
+the benchmarks run with no extra step.
 
 Two consequences worth knowing:
 
-- **macOS gets no GPU.** CuPy publishes no macOS wheel at all, so `dev` resolves without it there and
-  the `gpu`-marked tests skip — exactly as they do on CI. The lock stays solvable on all four
-  platforms because the PEP 508 marker on the extra excludes the platforms that have no wheel.
+- **macOS and `py315` get no GPU**, per the marker above, so the `gpu`-marked tests skip there —
+  exactly as they do on CI. The lock stays solvable on all four platforms for the same reason.
 - **`dev` is pinned to Python 3.14**, not floating to the newest. CuPy's wheels stop at cp314, so a
   floating `dev` would land on 3.15 and lose the GPU half silently. The `py315` matrix environment
   still covers 3.15 as a CPU target.
@@ -40,7 +51,7 @@ Two consequences worth knowing:
 On a CUDA 11 driver, swap the runtime in the env:
 
 ```bash
-pixi run -e dev python -m pip install 'cupy-cuda11x>=13'
+pixi run -e dev python -m pip install --force-reinstall 'cupy-cuda11x>=13'
 ```
 
 The `py311`–`py315` matrix environments stay CPU-only — that is the CI floor. CI has no GPU, so `main`

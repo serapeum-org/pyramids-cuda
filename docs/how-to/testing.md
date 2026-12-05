@@ -17,14 +17,14 @@ pixi run -e dev test-all        # everything, incl. gpu-marked tests (needs a de
 pixi run -e dev pytest -m gpu   # only the GPU tests
 ```
 
-`dev` carries the CuPy runtime, so there is no separate GPU environment and no extra install step: it
-composes the `cuda12` extra from `[project.optional-dependencies]`, whose PEP 508 marker limits CuPy to
-the platforms that have wheels. On macOS, where CuPy publishes no
+`dev` carries the CuPy runtime, so there is no separate GPU environment and no extra install step: CuPy
+is a main dependency, and the editable self-install brings it in wherever its PEP 508 marker allows. On
+macOS, where CuPy publishes no
 wheel at all, `dev` resolves without it and the `gpu`-marked tests skip — the same thing that happens
 on CI. On a CUDA 11 box, swap the runtime in place:
 
 ```bash
-pixi run -e dev python -m pip install 'cupy-cuda11x>=13'
+pixi run -e dev python -m pip install --force-reinstall 'cupy-cuda11x>=13'
 ```
 
 Capability is selected by **markers, never environment variables**: whether a GPU test runs is
@@ -37,10 +37,12 @@ GitHub-hosted runners have no GPU, so the `main` task deselects `gpu`. The GPU t
 machine with an NVIDIA card. Once a GPU runner is available (a self-hosted box or a paid GPU larger
 runner), a dedicated job will run `-m gpu` there; the CPU matrix stays the floor.
 
-The `py311`–`py315` matrix environments are therefore CPU-only on purpose: the `cuda12` extra is
-composed into `dev` alone, so CI never downloads a ~99 MB CuPy wheel into a cell that has no device to
-use it on. `py315` also *cannot* carry CuPy — its wheels stop at cp314, which is why `dev` is pinned
-to 3.14 rather than floating to the newest interpreter.
+Because CuPy is a main dependency, the `py311`–`py314` matrix environments do install it on Linux and
+Windows — a ~99 MB wheel per cell, which CI caches. The runners still have no device, so `main` keeps
+deselecting `gpu`; what those cells do buy is coverage of the CuPy-*present* branches (the import guard
+and the device probes), which a CPU-only matrix never exercised. `py315` and every macOS cell resolve
+without CuPy, since no wheel exists past cp314 or for Darwin — which is also why `dev` is pinned to
+3.14 rather than floating to the newest interpreter.
 
 ## Benchmarks
 

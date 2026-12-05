@@ -34,13 +34,24 @@ reports whether a usable CUDA device is present. No raising stubs.
 ## Install
 
 ```bash
-# the plugin + the CUDA runtime matching your NVIDIA driver
-pip install 'pyramids-cuda[cuda12]'   # CUDA 12.x / 13.x drivers
-pip install 'pyramids-cuda[cuda11]'   # CUDA 11.x drivers
+pip install pyramids-cuda
 ```
 
-CuPy is an optional extra, never a hard dependency: a bare `pip install pyramids-cuda` imports fine on
-a machine with no GPU and simply reports no device.
+That is the whole install: CuPy (`cupy-cuda12x`) is a **main dependency**, so the GPU path works out of
+the box. The CuPy wheels bundle the CUDA runtime, so no separate CUDA Toolkit or `nvcc` is needed, and
+`cuda12x` covers CUDA 12.x and 13.x drivers — every current one. `nvidia-smi` prints the maximum CUDA
+version your driver supports.
+
+**CUDA 11 drivers** take one extra step, because a dependency can only be replaced, not selected:
+
+```bash
+pip install pyramids-cuda
+pip install --force-reinstall 'cupy-cuda11x>=13'
+```
+
+**Platforms with no CuPy wheel** — macOS (none is published at all), win-arm64, and Python 3.15+ — still
+install and import `pyramids-cuda` cleanly; it simply reports no device, and a GPU call raises a hint
+naming the wheel. That is what the PEP 508 marker on the CuPy requirement is for.
 
 ## Why a GPU is worth it here (and where it isn't)
 

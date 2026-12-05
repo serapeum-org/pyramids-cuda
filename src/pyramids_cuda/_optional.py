@@ -1,10 +1,11 @@
-"""Branded guard for this backend's optional CUDA dependency (CuPy).
+"""Branded guard for CuPy, this backend's GPU runtime.
 
-The GPU kernels need CuPy, which is NOT a hard dependency: its wheels are CUDA-version- and
-platform-specific (NVIDIA-only), so a hard requirement would make ``pip install pyramids-cuda`` fail
-on every machine without a matching CUDA runtime. CuPy therefore ships in this distribution's
-``[cuda12]`` / ``[cuda11]`` extras and is imported through the guard below, so a bare install imports
-cleanly and a GPU call raises a branded "install the extra" hint rather than a raw ``ImportError``.
+CuPy is a main dependency (``cupy-cuda12x``), so ``pip install pyramids-cuda`` normally brings a
+working GPU path with it. Its requirement carries a PEP 508 marker, though, because the wheels do not
+exist everywhere: none for macOS, none for win-arm64, and none past cp314. There the package still
+installs and imports — CuPy is simply absent, and this guard turns a GPU call into a branded hint
+naming the wheel to install rather than a raw ``ImportError``. The same guard covers an environment
+where CuPy was removed, or a CUDA 11 wheel swap that went wrong.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from types import ModuleType
 
 
 class CudaExtraNotInstalled(ModuleNotFoundError):
-    """CuPy (one of this backend's ``[cuda*]`` extras) is not installed.
+    """CuPy, this backend's GPU runtime, is not installed.
 
     Subclasses :class:`ModuleNotFoundError`, not just :class:`ImportError`, deliberately. Tooling
     treats the two differently: :func:`pytest.importorskip` skips on ``ModuleNotFoundError`` and
@@ -26,29 +27,30 @@ class CudaExtraNotInstalled(ModuleNotFoundError):
 
 
 _CUDA_INSTALL = (
-    "Install the CUDA runtime for the GPU backend with the extra matching your NVIDIA driver:\n"
-    "  - CUDA 12.x / 13.x: pip install 'pyramids-cuda[cuda12]'\n"
-    "  - CUDA 11.x:        pip install 'pyramids-cuda[cuda11]'"
+    "Install the CuPy wheel matching your NVIDIA driver:\n"
+    "  - CUDA 12.x / 13.x: pip install 'cupy-cuda12x>=13'\n"
+    "  - CUDA 11.x:        pip install 'cupy-cuda11x>=13'\n"
+    "No CuPy wheel exists for macOS, win-arm64 or Python 3.15+, where the GPU path is unavailable."
 )
 
 
 def cuda_hint(lead: str) -> str:
-    """Compose the install hint for this distribution's ``[cuda*]`` extras.
+    """Compose the hint naming the CuPy wheel to install.
 
     Args:
         lead: The sentence naming the operation that needed CuPy, ending in a period.
 
     Returns:
-        The lead followed by the two-line install block.
+        The lead followed by the install block.
 
     Examples:
-        - The lead is kept verbatim and both extras are named as the remedy:
+        - The lead is kept verbatim and both CuPy wheels are named as the remedy:
             ```python
             >>> from pyramids_cuda._optional import cuda_hint
             >>> hint = cuda_hint("The GPU focal filter requires 'cupy'.")
             >>> hint.startswith("The GPU focal filter requires 'cupy'.")
             True
-            >>> "pyramids-cuda[cuda12]" in hint
+            >>> "cupy-cuda12x" in hint and "cupy-cuda11x" in hint
             True
 
             ```
@@ -63,14 +65,16 @@ def import_cupy() -> ModuleType:
         The imported ``cupy`` module.
 
     Raises:
-        CudaExtraNotInstalled: When ``cupy`` is not installed, naming the ``[cuda12]`` / ``[cuda11]``
-            extras. A ``ModuleNotFoundError`` subclass, so optional-import guards and
+        CudaExtraNotInstalled: When ``cupy`` is not installed, naming the wheel to install. A
+            ``ModuleNotFoundError`` subclass, so optional-import guards and
             :func:`pytest.importorskip` keep treating it as "absent" rather than "broken".
     """
     try:
         import cupy as module
     except ImportError as exc:
         raise CudaExtraNotInstalled(
-            cuda_hint("The GPU compute path requires the optional 'cupy' dependency.")
+            cuda_hint(
+                "The GPU compute path requires 'cupy', which is not installed here."
+            )
         ) from exc
     return module

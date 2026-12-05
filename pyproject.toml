@@ -28,18 +28,18 @@ dependencies = [
     # Bump this to the first core release shipping the pyramids.gpu_backend seam, before a kernel calls it.
     "pyramids-core>=0.84.0",
     "numpy>=2.0.0",
-]
-
-[project.optional-dependencies]
-# Pick the extra matching the NVIDIA driver: cuda12 for CUDA 12.x/13.x, cuda11 for 11.x. pixi derives a
-# feature from each extra, so the dev environment composes cuda12 rather than declaring CuPy itself.
-# The marker is required: CuPy ships no macOS or win-arm64 wheel. `in` is a SUBSTRING test, so keep the
-# exact wheel spellings.
-cuda12 = [
-    "cupy-cuda12x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
-]
-cuda11 = [
-    "cupy-cuda11x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
+    # The GPU runtime. This is the CUDA backend, so a plain `pip install pyramids-cuda` must come with a
+    # working GPU path — not an extra the user has to know to ask for.
+    #
+    # cuda12x serves CUDA 12.x and 13.x drivers, which is every current one. A CUDA 11 box swaps the
+    # wheel: `pip install pyramids-cuda` then `pip install --force-reinstall cupy-cuda11x`. That is NOT
+    # offered as an extra, because extras can only ADD to the dependency set — a `cuda11` extra would
+    # leave cupy-cuda12x installed too, putting two conflicting CUDA runtimes in one environment.
+    #
+    # The marker tracks exactly which wheels exist: no macOS at all, nothing for win-arm64, and nothing
+    # past cp314. Where it is false the package still installs and imports — _optional.py raises a
+    # branded hint if a GPU path is then called. `in` is a SUBSTRING test, so keep the exact spellings.
+    "cupy-cuda12x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64' and python_version < '3.15'",
 ]
 
 # The seam core resolves. Deliberately not `pyramids.compute_backend`, whose runtime_checkable protocol
@@ -121,10 +121,10 @@ python = { version = "3.15.*", build = "*_cp315" }
 pyramids-cuda = { path = ".", editable = true }
 
 [tool.pixi.environments]
-# dev is the GPU environment. Pinned to 3.14, not floating: CuPy's wheels stop at cp314, so a floating
-# dev lands on 3.15 and the GPU half cannot install. cuda12 stays out of the py3XX legs — those are the
-# CI matrix and the runners have no device.
-dev = { features = ["dev", "cuda12", "py314"], solve-group = "dev" }
+# dev is pinned to 3.14, not floating: CuPy's wheels stop at cp314, so a floating dev lands on 3.15 and
+# loses the GPU path. CuPy itself needs no feature here — it is a main dependency, so the editable
+# self-install brings it into every environment whose interpreter and platform have a wheel.
+dev = { features = ["dev", "py314"], solve-group = "dev" }
 py311 = { features = ["dev", "py311"], solve-group = "py311" }
 py312 = { features = ["dev", "py312"], solve-group = "py312" }
 py313 = { features = ["dev", "py313"], solve-group = "py313" }
