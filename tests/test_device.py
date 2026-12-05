@@ -6,6 +6,8 @@ import builtins
 import sys
 import types
 
+import pytest
+
 from pyramids_cuda import _device
 
 
@@ -114,3 +116,16 @@ def test_probes_never_raise_when_sys_modules_holds_a_spec_less_cupy(monkeypatch)
     assert _device.is_available() is False
     assert _device.device_count() == 0
     assert _device.device_name() is None
+
+
+@pytest.mark.gpu
+def test_device_name_is_none_past_the_last_device():
+    """An out-of-range ordinal reads as None, which is `device_name`'s documented contract.
+
+    Needs a real device: without one every ordinal returns None and the test cannot tell the
+    in-range answer from the out-of-range one.
+    """
+    count = _device.device_count()
+    assert isinstance(_device.device_name(count - 1), str)
+    assert _device.device_name(count) is None
+    assert _device.device_name(-1) is None
