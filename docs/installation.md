@@ -23,7 +23,8 @@ pip install --force-reinstall 'cupy-cuda11x>=13'
 
 CuPy publishes no macOS wheel at all, none for win-arm64, and none past cp314. A PEP 508 marker on the
 CuPy requirement tracks exactly that, so on those platforms `pip install pyramids-cuda` still succeeds:
-the package imports, reports no device, and a GPU call raises a hint naming the wheel. That keeps
+the package imports and reports no device. No GPU kernel ships yet, so there is no call there to fail;
+the guard that will raise a hint naming the wheel is already in place for when kernels land. This keeps
 `pyramids-cuda` installable as a transitive dependency of something else on a Mac.
 
 ## Development environment (pixi)

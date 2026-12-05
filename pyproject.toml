@@ -68,7 +68,8 @@ dev = [
     "coverage",
     "mypy>=1.11.0",
     "ruff>=0.15.22",
-    # Pinned to the version the pre-commit pydocstyle hook uses, so local runs match CI.
+    # Exact-pinned so the `pydocstyle` task's verdict cannot drift between machines. Nothing in
+    # pre-commit or CI runs it -- it is a local task only.
     "pydocstyle==6.3.0",
     "nbval>=0.11.0",
     "pre-commit>=3.7.1",
@@ -156,7 +157,7 @@ faulthandler_timeout = 300
 # Fail a hung run rather than only dumping tracebacks.
 faulthandler_exit_on_timeout = true
 markers = [
-    "core: CPU-only test (auto-applied when no other marker is present)",
+    "core: CPU-only test (registered for explicit use; nothing applies it automatically)",
     "gpu: requires an NVIDIA GPU + CuPy; deselected in CI with -m 'not gpu' (CPU is the CI floor)",
     "parity: CPU-vs-GPU numerical parity test (needs a GPU; carries the `gpu` marker too)",
     "live: live network test against a real external service",

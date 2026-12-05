@@ -50,8 +50,10 @@ pip install --force-reinstall 'cupy-cuda11x>=13'
 ```
 
 **Platforms with no CuPy wheel** — macOS (none is published at all), win-arm64, and Python 3.15+ — still
-install and import `pyramids-cuda` cleanly; it simply reports no device, and a GPU call raises a hint
-naming the wheel. That is what the PEP 508 marker on the CuPy requirement is for.
+install and import `pyramids-cuda` cleanly and report no device. No GPU kernel ships yet (see Status
+above), so nothing there can fail at call time; once kernels land they will raise a hint naming the
+wheel, via the guard that is already in place. That is what the PEP 508 marker on the CuPy requirement
+is for.
 
 ## Why a GPU is worth it here (and where it isn't)
 

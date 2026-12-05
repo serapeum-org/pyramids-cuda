@@ -3,9 +3,10 @@
 CuPy is a main dependency (``cupy-cuda12x``), so ``pip install pyramids-cuda`` normally brings a
 working GPU path with it. Its requirement carries a PEP 508 marker, though, because the wheels do not
 exist everywhere: none for macOS, none for win-arm64, and none past cp314. There the package still
-installs and imports — CuPy is simply absent, and this guard turns a GPU call into a branded hint
-naming the wheel to install rather than a raw ``ImportError``. The same guard covers an environment
-where CuPy was removed, or a CUDA 11 wheel swap that went wrong.
+installs and imports — CuPy is simply absent. No kernel calls this guard yet; it is the seam the GPU
+kernels will import through, so that when they land a missing CuPy surfaces as a branded hint naming the
+wheel rather than a raw ``ImportError``. It also covers an environment where CuPy was removed, or a
+CUDA 11 wheel swap that went wrong.
 """
 
 from __future__ import annotations

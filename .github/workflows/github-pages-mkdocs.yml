@@ -46,9 +46,8 @@ jobs:
   build-strict:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # This workflow grants contents+pages write at the top level for the deploy jobs. A pull
-    # request reaches THIS job, so it drops to read-only: it needs nothing else, and the deploys
-    # hold ACTIONS_DEPLOY_TOKEN.
+    # Read-only: the top-level default is already `contents: read`, and each deploy job grants
+    # its own write scopes. A pull request reaches only this job.
     permissions:
       contents: read
     steps:

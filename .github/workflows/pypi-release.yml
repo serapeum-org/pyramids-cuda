@@ -60,8 +60,8 @@ jobs:
           ref: ${{ github.event.release.tag_name || github.ref }}
 
       - name: Build and publish the sdist + universal wheel
-        # serapeum-org/github-actions is a monorepo: one commit carries the release tag for every
-        # action in it, so 961524 is the dereferenced commit for pypi-release/v1.0.4.
+        # serapeum-org/github-actions is a monorepo, so one commit can carry several actions' tags.
+        # Pin the DEREFERENCED commit, not the tag object.
         uses: serapeum-org/github-actions/actions/release/pypi@ef83a5f05b2d450406dc1da3c91dfa5e3f7701da # pypi-release/v1.1.0
         with:
           pypi-username: __token__
