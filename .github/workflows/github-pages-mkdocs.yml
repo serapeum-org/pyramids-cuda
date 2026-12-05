@@ -1,0 +1,153 @@
+name: Deploy MkDocs
+
+# The warnings-as-errors `build-strict` gate, the main-branch site, and the versioned release docs
+# (mike). A pull request reaches build-strict only -- it builds the site and uploads an artifact but
+# never publishes, since a per-PR deploy would commit a whole site to the shared gh-pages branch.
+# Needs the ACTIONS_DEPLOY_TOKEN secret; mike creates gh-pages on the first successful run.
+
+# Least privilege: the top-level grant is read-only, and the two jobs that push to `gh-pages` ask
+# for write themselves, so the one job a pull request reaches gets nothing it does not need.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - main
+  # '**' rather than [main] so a stacked PR is checked too. Only build-strict is reachable from a
+  # pull request: every deploy job's `if:` demands a push, release or workflow_run.
+  pull_request:
+    branches:
+      - '**'
+  release:
+    types:
+      - published
+  # workflow_run is privileged by design (it runs from the default branch with secrets). The
+  # consumer job below is fork-guarded -- it requires head_repository.fork == false -- so the
+  # trigger never reaches code from a fork.
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: ['github-release']
+    types: [completed]
+
+# A push, a release and a workflow_run each get a unique `run_id` group, so a merge or a release is
+# always built to completion; pull_request runs share a per-branch group and cancel, so a new push
+# does not leave its predecessor's gate running.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The mkdocs-deploy action builds NON-STRICT (mkdocs.yml sets no `strict:` key), so a broken nav
+  # entry, dangling anchor or malformed docstring would publish silently. This gate fails instead,
+  # and every deploy depends on it.
+  build-strict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Read-only: the top-level default is already `contents: read`, and each deploy job grants
+    # its own write scopes. A pull request reaches only this job.
+    permissions:
+      contents: read
+    steps:
+      # No explicit ref, which is what keeps fork-controlled code out: on a pull_request
+      # checkout's default is the merge commit (`refs/pull/<n>/merge`), not the fork's head.
+      # On the other paths it is the pushed/tagged commit, and on a workflow_run the default
+      # branch -- the same tree deploy-release resolves to there (see its own note).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The same pixi `docs` environment the deploy jobs install (`install-groups: 'docs'`), so the
+      # gate and the deploy cannot drift onto different dependency sets.
+      - name: Set up Python
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
+        with:
+          environments: docs
+          activate-environment: docs
+          cache: true
+          version: v0.84.2
+
+      - name: Build the docs site (strict)
+        # --strict turns mkdocs/griffe warnings into errors -- that is the whole gate. --locked, as
+        # in tests.yml's `main`: without it a drifted pixi.lock is silently re-solved and the gate
+        # would pass against dependencies the lock does not describe. --site-dir keeps the output
+        # out of the checkout so nothing can be committed by accident.
+        run: pixi run --locked -e docs mkdocs build --strict --site-dir /tmp/site
+
+      # A pull request builds the site but does not publish it. Reviewers who want to see the
+      # rendered pages download them here instead of from a gh-pages preview.
+      - name: Upload the built site for review
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: site-pr-${{ github.event.pull_request.number }}
+          path: /tmp/site
+          retention-days: 7
+          # Without this, a build that wrote somewhere else uploads nothing and the step still
+          # goes green -- a reviewer downloads an empty artifact and concludes the docs render.
+          if-no-files-found: error
+
+  deploy-main:
+    needs: build-strict
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # mike commits the built site to `gh-pages`; pages write is for the Pages deployment itself.
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
+        with:
+          fetch-depth: 0
+          # mkdocs/v2.0.0 dropped the deploy-token input: mike now pushes gh-pages with the
+          # checkout's persisted credentials. Persist ACTIONS_DEPLOY_TOKEN, not the default
+          # GITHUB_TOKEN, whose pushes do not rebuild Pages.
+          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
+
+      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@71653ea9fc52dff9166b270614a41d7e42b3453a # mkdocs/v2.0.0
+        with:
+          trigger: 'main'
+          package-manager: 'pixi'
+          install-groups: 'docs'
+
+  deploy-release:
+    needs: build-strict
+    # Security: when triggered via `workflow_run`, require that the upstream workflow ran from the
+    # base repository (not a fork) so untrusted code never runs in a context holding the deploy token.
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_run'
+       && github.event.workflow_run.conclusion == 'success'
+       && github.event.workflow_run.head_repository.fork == false)
+    runs-on: ubuntu-latest
+    # Same reason as deploy-main: mike pushes to `gh-pages`.
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
+        with:
+          fetch-depth: 0
+          # mkdocs/v2.0.0 dropped deploy-token; mike pushes gh-pages with these credentials.
+          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
+          # KNOWN CAVEAT: github-release.yml is dispatch-only, so head_branch here is the DISPATCH
+          # ref -- normally `main`, not the `release/auto-*` branch it creates. Its release PR is
+          # merged by hand, so on this path main carries neither the version bump nor the new
+          # change-log entry, and the versioned docs published here are the PRE-release tree.
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+
+      - name: Extract version from pyproject.toml
+        id: version
+        # Anchor on `version` followed by `=` so it cannot match `version_provider` under
+        # [tool.commitizen]; same fix as pypi-release.yml.
+        run: |
+          VERSION=$(grep -m1 '^version[[:space:]]*=' pyproject.toml | sed 's/.*"\(.*\)"/\1/')
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@71653ea9fc52dff9166b270614a41d7e42b3453a # mkdocs/v2.0.0
+        with:
+          trigger: 'release'
+          package-manager: 'pixi'
+          install-groups: 'docs'
+          release-tag: ${{ github.event.release.tag_name || steps.version.outputs.tag }}
+          mike-alias: 'latest'

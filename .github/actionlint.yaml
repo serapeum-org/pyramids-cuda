@@ -1,0 +1,18 @@
+# actionlint configuration.
+#
+# One suppression, for a tool that is behind the platform. github-release.yml calls its reusable
+# workflow with GitHub's self-repository syntax, `uses: $/.github/workflows/...`, which is the form
+# GitHub documents and recommends for a same-repo workflow and which zizmor's self-repository audit
+# requires. actionlint v1.7.12 (the latest release) still accepts only `owner/repo/...@ref` and
+# `./path`, so it reports the call as malformed. Without this the two linters cannot both pass:
+# satisfying actionlint means reverting to `./`, which fails zizmor.
+#
+# KNOWN COST: actionlint parses the called workflow when the reference is `./`, which also type-checks
+# the `with:` inputs against it. It cannot resolve `$/`, so a misspelled input to pure-wheel-test.yml
+# is no longer caught statically -- the reusable workflow itself will reject it at run time instead.
+#
+# REMOVE THIS once actionlint understands `$/`; check its changelog on the next rev bump.
+paths:
+  .github/workflows/github-release.yml:
+    ignore:
+      - 'reusable workflow call "\$/\.github/workflows/.+" at "uses" is not following the format'

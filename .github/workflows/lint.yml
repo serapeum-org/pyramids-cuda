@@ -1,0 +1,118 @@
+name: Lint
+
+# The static gate tests.yml does not provide: the pre-commit hooks, mypy, the src doctests and a
+# whole-tree secret scan. Kept out of tests.yml so a slow test leg never blocks lint feedback.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # One runner, no matrix: linting and typing are identical on every OS and Python. The mypy hook
+  # shells into the pixi `dev` env, which is why that env is installed below.
+  #
+  # Why each SKIP: pytest-check and notebook-check belong to the tests.yml matrix; doctest runs in
+  # `static`; no-commit-to-branch would misfire in CI (which legitimately runs on main); gitleaks
+  # only scans STAGED changes, empty after a checkout, so the `gitleaks` job scans the whole tree
+  # instead; pixi-lock-check re-solves against live channels, so it stays local.
+  pre-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # No fetch-depth: `pre-commit run --all-files` scans the working tree, not history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The mypy hook shells out to `pixi run --frozen -e dev mypy`, so the dev env must exist here.
+      # Installs pixi + the cached dev env (not activated — the hook selects the env explicitly with
+      # `-e dev`, and leaving it unactivated keeps the system Python below as the one that runs
+      # pre-commit itself).
+      - name: Set up pixi dev env
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
+        with:
+          environments: dev
+          cache: true
+          version: v0.84.2
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      # Cache the hook toolchains (each hook repo builds an isolated env on first run).
+      # Keyed on the config so a hook or rev bump rebuilds; restore-keys reuse the rest.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+          restore-keys: pre-commit-
+
+      # Pin the resolved version (reproducible CI, and satisfies the supply-chain
+      # "lock resolved versions" check). There is no dependabot config, so bump it by hand.
+      - run: python -m pip install pre-commit==4.5.1
+
+      - name: Run pre-commit hooks
+        # --show-diff-on-failure prints exactly what the auto-fixers (ruff-format,
+        # end-of-file-fixer, ...) would change, so a contributor sees the fix to apply.
+        run: pre-commit run --all-files --show-diff-on-failure --color=always
+        env:
+          SKIP: no-commit-to-branch,gitleaks,pytest-check,doctest,notebook-check,pixi-lock-check
+
+  # Src doctests. Need the full `dev` pixi env (typed deps and an importable package) but
+  # are not platform- or Python-version-sensitive, so one runner covers them. (mypy runs in
+  # the `pre-commit` job above, via its hook.)
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # No fetch-depth: doctests scan the working tree, not git history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
+        with:
+          environments: dev
+          activate-environment: dev
+          cache: true
+          version: v0.84.2
+
+      - name: Doctests (src)
+        # The same check as the `doctest` pre-commit hook: run the shipped `>>>` examples in src.
+        # MPLBACKEND=Agg forces the headless matplotlib backend so no example opens a GUI window;
+        # -p no:cacheprovider disables the pytest cache plugin.
+        env:
+          MPLBACKEND: Agg
+        run: pixi run -e dev pytest --doctest-modules src -p no:cacheprovider
+
+  # The repo's secret gate. gitleaks is the single secret scanner. The pre-commit hook (where
+  # configured) only scans staged changes, which are empty in CI, so this job scans the whole
+  # working tree — every tracked file — with the ci/gitleaks.toml allowlist.
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan for secrets (gitleaks)
+        # Pinned binary + SHA256 verification (avoids the gitleaks-action org-license
+        # requirement). `gitleaks dir` exits non-zero on a leak, which fails the job.
+        run: |
+          VER=8.30.0
+          SHA=79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e
+          curl -sSL --proto '=https' --proto-redir '=https' -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz"
+          echo "${SHA}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir . -c ci/gitleaks.toml --redact --no-banner

@@ -1,0 +1,74 @@
+name: pypi-release
+
+# Builds the sdist + the one universal `py3-none-any` wheel and uploads them to PyPI.
+#
+# Triggered by `release: published` on the Release github-release.yml cuts at the bumped tag: the
+# event carries the tag, so the checkout is the bumped tree, and a DRAFT release never fires
+# `published` -- so a draft dispatch cuts the tag without ever publishing.
+#
+# workflow_dispatch is a manual fallback (e.g. after a transient PyPI failure). It publishes
+# whatever `github.ref` points at, so dispatch it FROM THE TAG.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialize: one publish at a time; a second queues rather than cancelling an in-flight upload.
+concurrency:
+  group: pypi-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # contents: write is required only for the admin-gate step on the dispatch path: the
+    # collaborators/{user}/permission REST endpoint needs push access (there is no read-only path).
+    permissions:
+      contents: write
+    steps:
+      - name: Check actor is a repository admin
+        # Only gate the manual dispatch path; a `release: published` event is already restricted to
+        # whoever can publish a GitHub Release.
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Distinguish an API failure (403 scope / rate-limit / transient 5xx) from a genuine
+          # non-admin, so a broken emergency path is not reported as "not admin".
+          if ! PERMISSION=$(gh api "repos/${REPO}/collaborators/${ACTOR}/permission" --jq '.permission'); then
+            echo "::error::could not verify repository permission for ${ACTOR} (GitHub API error)"
+            exit 1
+          fi
+          echo "Permission level for ${ACTOR}: ${PERMISSION}"
+          if [ "${PERMISSION}" != "admin" ]; then
+            echo "::error::${ACTOR} is not a repository admin. Only admins can publish."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # On a release event, check out the published tag (the bumped tree); on a manual dispatch,
+          # whatever ref it was dispatched from (dispatch it from the tag).
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Build and publish the sdist + universal wheel
+        # serapeum-org/github-actions is a monorepo, so one commit can carry several actions' tags.
+        # Pin the DEREFERENCED commit, not the tag object.
+        uses: serapeum-org/github-actions/actions/release/pypi@ef83a5f05b2d450406dc1da3c91dfa5e3f7701da # pypi-release/v1.1.0
+        with:
+          pypi-username: __token__
+          pypi-password: ${{ secrets.PYPI_PUBLISH }}
+          package-manager: 'pixi'
+          # Pin pixi, as every other workflow does. Left unset it floats to the newest release, and
+          # this is the least recoverable step in the chain: a PyPI version cannot be re-uploaded.
+          package-manager-version: 'v0.84.2'
+          install-groups: 'dev'
+          verify-lock: 'false'
