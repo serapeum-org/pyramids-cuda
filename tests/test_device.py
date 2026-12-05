@@ -54,8 +54,8 @@ def _block_cupy_import(monkeypatch):
 def test_probes_degrade_when_the_cupy_import_fails(monkeypatch):
     """With CuPy reported installed but unimportable, every probe takes its except arm.
 
-    This is the path a CuPy-installed, GPU-less runner takes: `_cupy_installed()` is True, so the
-    short-circuit above the `try` does not fire, and the body raises instead of returning.
+    Covers a CuPy install that is present to `find_spec` but broken on import. A GPU-less CI runner
+    with a working CuPy fails later instead, inside the runtime call — see the test below.
     """
     monkeypatch.setattr(_device, "_cupy_installed", lambda: True)
     _block_cupy_import(monkeypatch)
@@ -89,9 +89,10 @@ def test_probes_degrade_when_the_runtime_raises(monkeypatch):
 
 
 def test_cupy_installed_is_false_when_find_spec_raises(monkeypatch):
-    """A ModuleNotFoundError out of `find_spec` means "absent", not an error.
+    """Any error out of `find_spec` means "absent", not an error to propagate.
 
-    find_spec raises rather than returning None when a parent package is itself missing.
+    `find_spec("cupy")` returns None for an absent top-level name rather than raising, so this arm is
+    reached only when the lookup itself fails — see the ValueError case below for the reachable one.
     """
     monkeypatch.setattr(
         _device.importlib.util,
@@ -99,3 +100,17 @@ def test_cupy_installed_is_false_when_find_spec_raises(monkeypatch):
         lambda name: (_ for _ in ()).throw(ModuleNotFoundError(name)),
     )
     assert _device._cupy_installed() is False
+
+
+def test_probes_never_raise_when_sys_modules_holds_a_spec_less_cupy(monkeypatch):
+    """A spec-less `sys.modules["cupy"]` must not break the probes' never-raises contract.
+
+    `find_spec` raises `ValueError: cupy.__spec__ is not set` for such an entry, and
+    `_cupy_installed()` is called OUTSIDE the try blocks in all three probes, so a narrow catch there
+    propagates out of functions documented never to raise.
+    """
+    monkeypatch.setitem(sys.modules, "cupy", types.SimpleNamespace(cuda=None))
+    assert _device._cupy_installed() is False
+    assert _device.is_available() is False
+    assert _device.device_count() == 0
+    assert _device.device_name() is None

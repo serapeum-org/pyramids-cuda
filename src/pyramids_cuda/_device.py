@@ -13,10 +13,16 @@ import importlib.util
 
 
 def _cupy_installed() -> bool:
-    """Return whether ``cupy`` is importable, without importing it."""
+    """Return whether ``cupy`` is importable, without importing it.
+
+    Catches everything on purpose. This runs OUTSIDE the ``try`` blocks in the three probes below, so
+    anything escaping here escapes functions documented never to raise. ``find_spec`` returns None for
+    an absent top-level name, but it raises ``ValueError`` when ``sys.modules`` holds a ``cupy`` entry
+    with no ``__spec__`` — which a partially initialised or stubbed import leaves behind.
+    """
     try:
         return importlib.util.find_spec("cupy") is not None
-    except ModuleNotFoundError:
+    except Exception:  # noqa: BLE001 - a failed lookup means "not usable", never a raise
         return False
 
 
