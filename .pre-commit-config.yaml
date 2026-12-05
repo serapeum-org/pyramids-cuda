@@ -176,7 +176,9 @@ repos:
     hooks:
       - id: doctest
         name: doctest
-        entry: pixi run --frozen -e dev python -c 'import matplotlib; matplotlib.use("Agg"); import pytest; import sys; sys.exit(pytest.main(["--doctest-modules", "src", "-p", "no:cacheprovider"]))'
+        # No matplotlib import to force a headless backend: nothing in this repo plots, and it is
+        # not a dependency here, so importing it only made the hook fail with ModuleNotFoundError.
+        entry: pixi run --frozen -e dev pytest --doctest-modules src -p no:cacheprovider
         language: system
         always_run: true
         # The entry hardcodes `--doctest-modules src`, so staged filenames would land unused.

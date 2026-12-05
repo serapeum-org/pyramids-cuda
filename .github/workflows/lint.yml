@@ -1,11 +1,7 @@
 name: Lint
 
-# The static gate that the test matrix (tests.yml) does not provide. tests.yml runs
-# pytest + nbval across the OS/Python matrix, but nothing in CI runs the pre-commit
-# hooks, mypy, or the src doctests — so a formatting slip, a ruff violation, a leaked
-# secret, a type error, or a rotted `>>>` example could reach main unnoticed. This
-# workflow closes that gap. It stays out of tests.yml so a slow test leg never blocks
-# the sub-two-minute lint feedback, and vice versa. Mirrors pyramids-core.
+# The static gate tests.yml does not provide: the pre-commit hooks, mypy, the src doctests and a
+# whole-tree secret scan. Kept out of tests.yml so a slow test leg never blocks lint feedback.
 
 permissions:
   contents: read
@@ -20,17 +16,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Runs the pre-commit hooks in CI: ruff (lint + format), the file/format/security checks,
-  # beautysh, shellcheck, bandit, checkov — plus mypy, which needs the pixi `dev` env (typed deps +
-  # an importable package), so this job installs that env and the mypy hook runs here. One runner,
-  # no matrix (formatting/linting/typing are identical on every OS and Python version).
+  # One runner, no matrix: linting and typing are identical on every OS and Python. The mypy hook
+  # shells into the pixi `dev` env, which is why that env is installed below.
   #
-  # SKIP drops the hooks CI runs elsewhere or that can't run here: pytest-check and notebook-check
-  # are the tests.yml matrix's job (running them here would duplicate it and pin to one Python);
-  # doctest runs in the `static` job below; no-commit-to-branch is a local commit guard that would
-  # misfire in CI (which legitimately runs on main); gitleaks scans only staged changes (empty after
-  # a CI checkout), so the dedicated `gitleaks` job below scans the whole tree instead; and
-  # pixi-lock-check re-solves against live channels, so it stays a local hook, not a CI gate.
+  # Why each SKIP: pytest-check and notebook-check belong to the tests.yml matrix; doctest runs in
+  # `static`; no-commit-to-branch would misfire in CI (which legitimately runs on main); gitleaks
+  # only scans STAGED changes, empty after a checkout, so the `gitleaks` job scans the whole tree
+  # instead; pixi-lock-check re-solves against live channels, so it stays local.
   pre-commit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -45,7 +37,7 @@ jobs:
       # `-e dev`, and leaving it unactivated keeps the system Python below as the one that runs
       # pre-commit itself).
       - name: Set up pixi dev env
-        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
         with:
           environments: dev
           cache: true
@@ -87,7 +79,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
         with:
           environments: dev
           activate-environment: dev

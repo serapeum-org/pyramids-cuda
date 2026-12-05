@@ -1,13 +1,9 @@
 name: Deploy MkDocs
 
-# MkDocs build + deploy workflow: the warnings-as-errors `build-strict` gate, the main-branch site
-# and the versioned release docs (mike). `build-strict` runs on every event including pull
-# requests, and both deploys depend on it. PR-preview *deploys* (mesh's deploy-pr job) stay
-# omitted, so a pull request builds the site and uploads it as an artifact but never publishes to
-# gh-pages -- a per-PR deploy would commit a whole site to the shared branch on every push.
-#
-# The site it deploys is `mkdocs.yml` + `docs/`. The deploy also needs the `ACTIONS_DEPLOY_TOKEN`
-# secret and writes to a `gh-pages` branch that mike creates on the first successful run.
+# The warnings-as-errors `build-strict` gate, the main-branch site, and the versioned release docs
+# (mike). A pull request reaches build-strict only -- it builds the site and uploads an artifact but
+# never publishes, since a per-PR deploy would commit a whole site to the shared gh-pages branch.
+# Needs the ACTIONS_DEPLOY_TOKEN secret; mike creates gh-pages on the first successful run.
 
 # Least privilege by default, as in core: a pull request now triggers this workflow, so the
 # top-level grant is read-only and the two jobs that actually push to `gh-pages` ask for write
@@ -20,11 +16,8 @@ on:
   push:
     branches:
       - main
-  # The gate's reason for existing: before this, nothing built the docs on a pull request, so a
-  # broken nav entry or a dangling `::: identifier` failed the DEPLOY after merging instead of the
-  # PR that introduced it. '**' rather than [main] so a stacked PR is checked too, as in core.
-  # Only `build-strict` becomes reachable from a pull request -- every deploy job's `if:` demands
-  # a push, a release or a workflow_run, none of which a pull request can satisfy.
+  # '**' rather than [main] so a stacked PR is checked too. Only build-strict is reachable from a
+  # pull request: every deploy job's `if:` demands a push, release or workflow_run.
   pull_request:
     branches:
       - '**'
@@ -47,14 +40,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Gate every deploy on a warnings-as-errors build. The mkdocs-deploy action builds NON-STRICT
-  # (`mkdocs.yml` sets no `strict:` key, and mkdocs defaults it to false), so a broken nav entry, a
-  # dangling anchor or a malformed docstring publishes silently -- this fails the run instead.
-  #
-  # This check is a restoration, not a new idea: it lived in lint.yml as a `docs` job from 4b70d7e
-  # (#14, which closed #17 "nothing validates the docs site before merge") until 8e383b6 (#43)
-  # rewrote lint.yml and the job did not survive. It sits here rather than back in lint.yml because
-  # here it also gates the deploys, which the lint.yml placement never did.
+  # The mkdocs-deploy action builds NON-STRICT (mkdocs.yml sets no `strict:` key), so a broken nav
+  # entry, dangling anchor or malformed docstring would publish silently. This gate fails instead,
+  # and every deploy depends on it.
   build-strict:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -76,7 +64,7 @@ jobs:
       # The same pixi `docs` environment the deploy jobs install (`install-groups: 'docs'`), so the
       # gate and the deploy cannot drift onto different dependency sets.
       - name: Set up Python
-        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
         with:
           environments: docs
           activate-environment: docs
@@ -112,17 +100,19 @@ jobs:
       contents: write
       pages: write
     steps:
-      # mike commits the built site to `gh-pages`, so the token must survive checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
+          # mkdocs/v2.0.0 dropped the deploy-token input: mike now pushes gh-pages with the
+          # checkout's persisted credentials. Persist ACTIONS_DEPLOY_TOKEN, not the default
+          # GITHUB_TOKEN, whose pushes do not rebuild Pages.
+          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
 
-      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@38c111084f99d5ff5f4a1e63bedce48fe33a10c0 # mkdocs/v1.3.1
+      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@71653ea9fc52dff9166b270614a41d7e42b3453a # mkdocs/v2.0.0
         with:
           trigger: 'main'
           package-manager: 'pixi'
           install-groups: 'docs'
-          deploy-token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
 
   deploy-release:
     needs: build-strict
@@ -139,19 +129,15 @@ jobs:
       contents: write
       pages: write
     steps:
-      # mike commits the built site to `gh-pages`, so the token must survive checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
-          # head_branch (not head_sha) so a branch TIP is used rather than a captured commit.
-          # CAVEAT, verified against github-release.yml: that workflow is workflow_dispatch-only,
-          # so this event's head_branch is the DISPATCH ref -- normally `main` -- not the
-          # `release/auto-*` branch it creates. Its auto-merge is also disabled (the release PR is
-          # merged by hand), so on this path `main` does not yet carry the version bump or the
-          # new change-log entry, and the versioned docs published here are the pre-release tree.
-          # bundle-pypi-wheels.yml solves the same problem by reading github-release's `release-ref`
-          # artifact; doing that here is tracked separately and is not part of the docs gate.
-          # The fork guard in `if:` above keeps this from checking out untrusted code.
+          # mkdocs/v2.0.0 dropped deploy-token; mike pushes gh-pages with these credentials.
+          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
+          # KNOWN CAVEAT: github-release.yml is dispatch-only, so head_branch here is the DISPATCH
+          # ref -- normally `main`, not the `release/auto-*` branch it creates. Its release PR is
+          # merged by hand, so on this path main carries neither the version bump nor the new
+          # change-log entry, and the versioned docs published here are the PRE-release tree.
           ref: ${{ github.event.workflow_run.head_branch || github.ref }}
 
       - name: Extract version from pyproject.toml
@@ -162,11 +148,10 @@ jobs:
           VERSION=$(grep -m1 '^version[[:space:]]*=' pyproject.toml | sed 's/.*"\(.*\)"/\1/')
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@38c111084f99d5ff5f4a1e63bedce48fe33a10c0 # mkdocs/v1.3.1
+      - uses: serapeum-org/github-actions/actions/mkdocs-deploy@71653ea9fc52dff9166b270614a41d7e42b3453a # mkdocs/v2.0.0
         with:
           trigger: 'release'
           package-manager: 'pixi'
           install-groups: 'docs'
-          deploy-token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
           release-tag: ${{ github.event.release.tag_name || steps.version.outputs.tag }}
           mike-alias: 'latest'

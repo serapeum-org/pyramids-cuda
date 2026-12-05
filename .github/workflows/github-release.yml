@@ -1,39 +1,22 @@
 name: github-release
 
-# Manual release cutter (commitizen bump -> tag -> GitHub Release -> a release PR opened for MANUAL
-# merge), ported from pyramids-lazy. Dispatch-only, so it never runs on ordinary CI. Because the
-# plugin is pure Python (one universal wheel, no vendored native driver), there is NO pre-release
-# wheel-matrix gate: the `prepare` job resolves the release branch and `release` cuts the bump/tag/
-# GitHub Release and opens the PR. Publishing to PyPI is a separate workflow (pypi-release.yml) that
-# triggers on this workflow's completion.
+# Manual release cutter: commitizen bump -> tag -> GitHub Release -> a release PR opened for MANUAL
+# merge. Dispatch-only. PyPI publishing is pypi-release.yml, on the Release's `published` event.
 #
-# Release-branch model: `release-branch` is the branch the release is cut on (the entry point). Leave
-# it empty and the `prepare` job creates one from the tip of main and uses it for everything, exactly
-# as if it had been passed. `prepare` runs FIRST so the bump/tag/release all run on that ONE branch.
+# `prepare` runs first and resolves the ONE branch everything else uses; leave the `release-branch`
+# input empty and it creates one from the tip of main.
 #
-# EVERY TAG THIS WORKFLOW CUTS IS ORPHANED OFF MAIN. main's ruleset sets
-# allowed_merge_methods: ["squash"] and requires one review, so this workflow cannot land the release
-# PR itself, and the squash that lands it rewrites the commit SHA — leaving the tag on a commit that
-# is not an ancestor of main (verify with `git merge-base --is-ancestor <tag> origin/main`).
+# EVERY TAG THIS WORKFLOW CUTS IS ORPHANED OFF MAIN. main's ruleset allows only squash merges and
+# requires a review, so this workflow cannot land the release PR, and the squash that lands it
+# rewrites the SHA — leaving the tag on a commit that is not an ancestor of main (check with
+# `git merge-base --is-ancestor <tag> origin/main`). Whether admin ruleset bypass would lift the
+# squash-only restriction is UNTESTED; see #29/#51 before assuming a merge commit is available.
 #
-# Repository admins hold bypass_mode: always on that ruleset, and this workflow is admin-gated — but
-# whether ruleset bypass also lifts allowed_merge_methods, or only the review requirement, is
-# UNTESTED. Do not assume a merge commit is available until someone proves it; that is the open
-# question in #51. Deciding the fix is #29: Route A adds the Actions app as a bypass actor (#51,
-# deferred), Route B tags after the merge (upstream github-actions#51, shipped as
-# github-release/v1.6.0's `skip-tag`, plus github-actions#57).
-#
-# A failure anywhere except the final PR-open step takes the job red, and the consumer gates on
-# this run's success, so nothing is published. The PR-open step is deliberately `continue-on-error`
-# (see its comment): the release can therefore publish with the PR unopened, annotated with a
-# ::warning:: and nothing else. `cleanup-on-failure` then deletes the throwaway `release/auto-*`
-# branch unless its tip is tagged. The tag and GitHub Release, if the failure came after they were
-# cut, are left in place for inspection — removing those is a judgement call, not a cleanup.
-#
-# A DRAFT dispatch is the other way PyPI stays unpublished on a green run: the release-ref artifact
-# is withheld, which is the only signal that crosses the workflow_run boundary. The bump, tag,
-# changelog and release PR all still land, so that version cannot later be published by re-running
-# anything — it is spent. Cut a draft only when that is what you want.
+# Two ways a green run still publishes nothing to PyPI. A DRAFT dispatch: pypi-release.yml fires on
+# `release: published`, which a draft Release never emits, while the bump, tag, changelog and PR all
+# still land — so that version is spent and cannot be published by re-running anything. And any
+# failure before the final PR-open step, which is `continue-on-error`, so a release CAN publish with
+# its PR unopened and only a ::warning:: to show it.
 
 permissions:
   contents: read
@@ -176,8 +159,20 @@ jobs:
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           echo "created=$CREATED" >> "$GITHUB_OUTPUT"
 
-  release:
+  # Build the pure wheel and install it across the OS/Python matrix on the release branch (its
+  # PRE-BUMP tip -- the version bump and lockfile land later, in the release job), so a wheel that
+  # cannot install or import on a supported target blocks the tag/release/PyPI chain instead of
+  # shipping. It is also the only gate on the CuPy requirement's platform marker.
+  pure-wheel-test:
     needs: prepare
+    # zizmor prefers a `$/...` self-reference, which is not in GitHub's documented syntax; `./...`
+    # is the documented same-repo form and what pyramids-core and pyramids-mesh both use.
+    uses: ./.github/workflows/pure-wheel-test.yml # zizmor: ignore[self-repository]
+    with:
+      branch: ${{ needs.prepare.outputs.branch }}
+
+  release:
+    needs: [prepare, pure-wheel-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -191,11 +186,10 @@ jobs:
           ref: ${{ needs.prepare.outputs.branch }}
 
       - name: Create GitHub Release with Commitizen
-        # serapeum-org/github-actions is a monorepo: one commit carries the release tag for every
-        # action in it, so 38c11108 is the dereferenced commit for github-release/v1.5.0,
-        # pypi-release/v1.0.3 and mkdocs/v1.3.1 alike. Verify with
-        #   git ls-remote --tags https://github.com/serapeum-org/github-actions
-        uses: serapeum-org/github-actions/actions/release/github@38c111084f99d5ff5f4a1e63bedce48fe33a10c0 # github-release/v1.5.0
+        # serapeum-org/github-actions is a monorepo, so one commit can carry several actions' tags.
+        # Pin the DEREFERENCED commit, not the tag object:
+        #   git ls-remote --tags https://github.com/serapeum-org/github-actions | grep '\^{}'
+        uses: serapeum-org/github-actions/actions/release/github@e65132ca10fc27245cfd787c2148ddac3b44e668 # github-release/v1.6.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           increment: ${{ inputs.increment }}
@@ -208,13 +202,10 @@ jobs:
           package-manager-version: v0.84.2
           install-groups: "dev"
 
-      # Assert the bump actually landed before anything downstream trusts HEAD. The shared action
-      # has a recovery path that retries the bump with `cz bump --files-only`, which writes the
-      # version files and changelog but creates NO commit and NO tag, warns, and still exits 0. On
-      # that path HEAD is the PRE-BUMP tip, so recording it would hand the consumer the PREVIOUS
-      # version, which PyPI then rejects with HTTP 400 for already existing. (That 400 has happened
-      # here, in run 43886118127 on 2026-11-16, but by a different route -- a stale checkout, fixed
-      # in #34. The --files-only path reaches the same place with nothing to stop it.)
+      # The shared action's recovery path retries with `cz bump --files-only`, which writes the
+      # version files and changelog but creates NO commit and NO tag, warns, and still exits 0.
+      # HEAD is then the PRE-BUMP tip, which would publish the PREVIOUS version -- rejected by PyPI
+      # with HTTP 400. Assert the bump landed before anything downstream trusts HEAD.
       - name: Verify the bump commit and tag landed
         run: |
           set -euo pipefail
@@ -251,33 +242,19 @@ jobs:
 
           echo "verified: HEAD $HEAD_SHA is tagged $VERSION (tags on HEAD: $(printf '%s' "$TAGS" | tr '\n' ' '))"
 
-      # NOTE: publishing to PyPI is handled by pypi-release.yml, which triggers on this workflow's
-      # completion (`workflow_run`) and is fork-guarded. A DRAFT dispatch still cuts the bump/tag/
-      # GitHub Release and opens the release PR, but pypi-release.yml checks the Release's draft state
-      # and does not publish a draft. (pyramids-lazy instead hands a `release-ref` artifact to a
-      # native-wheel `bundle-pypi-wheels` consumer; a pure-Python plugin needs neither, so that
-      # artifact handoff is dropped here.)
+      # PyPI publishing is pypi-release.yml, triggered by `release: published` -- which a draft
+      # Release never emits, so a draft dispatch cuts the tag without publishing.
 
-      # Open the release PR into main. Auto-merge is DISABLED: main is governed by a ruleset that
-      # allows squash-only merges and requires a review, so the workflow cannot land a merge commit
-      # unattended. The PR is opened here and MERGED MANUALLY at the end. Re-enable the merge loop
-      # below once the release model is reworked (see #29 for the route decision).
+      # Auto-merge is DISABLED: main allows squash-only merges and requires a review, so the
+      # workflow cannot land this unattended. Merge it by hand (see #29).
       - name: Open the release PR into main (merge manually)
-        # Non-fatal by design: a PR-open problem must NOT fail the release run. By this point the
-        # tag, the GitHub Release and the release-ref artifact all exist, and the publish consumer
-        # gates on THIS run's success -- so letting this step go red would block an otherwise
-        # complete release from publishing.
+        # Non-fatal by design: the tag and GitHub Release already exist by now, so a red step here
+        # would block an otherwise complete release from publishing.
         #
-        # Every failure path in the script below emits a ::warning:: and exits 0 itself.
-        # `continue-on-error` is only a backstop for something unhandled: on its own it SWALLOWS a
-        # failure silently, because under `set -e` the step aborts mid-script and the job still goes
-        # green with no annotation at all. That is why the handling is explicit rather than left to
-        # it -- an earlier revision relied on `continue-on-error` alone and a `gh pr list` failure
-        # would have published with no PR and no warning.
-        #
-        # The trade-off, stated plainly: the release can publish to PyPI with no PR open, which
-        # leaves main unbumped, so the next dispatch recomputes the same version and collides on the
-        # existing tag. If this step is annotated, open the PR by hand before dispatching again.
+        # Each failure path below emits a ::warning:: and exits 0 ITSELF; continue-on-error is only
+        # a backstop. Left to it alone, `set -e` aborts mid-script and the job goes green with no
+        # annotation at all. Consequence either way: a release can publish with no PR, leaving main
+        # unbumped, so the next dispatch recomputes the same version and collides on this tag.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -292,16 +269,11 @@ jobs:
           VERSION="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
           TITLE="release: land ${VERSION:-the version bump, changelog and tag} on main"
 
-          # Create the PR only if one does not already exist for this branch, so a re-run does not
-          # abort here on "a pull request already exists". NOTE: the supported recovery for a failed
-          # release is a fresh DISPATCH (new run_id => fresh branch), NOT GitHub's "Re-run failed
-          # jobs" — a re-run re-invokes commitizen on the already-bumped branch and double-bumps the
-          # version. (Making the bump itself idempotent is tracked in #29.)
-          # Open PRs only. `gh pr view <branch>` also resolves CLOSED and MERGED PRs, so a branch
-          # that carried an earlier PR would be reported as already having one and the release PR
-          # would never be opened -- the release would finish with nothing to merge.
-          # Handled, not left to continue-on-error: under `set -e` a failure here aborts the step
-          # and the backstop would take the job green with no annotation.
+          # Recovery for a failed release is a fresh DISPATCH, never GitHub's "Re-run failed jobs":
+          # a re-run re-invokes commitizen on the already-bumped branch and double-bumps (#29).
+          # `--state open` matters: `gh pr view <branch>` also resolves CLOSED and MERGED PRs, so a
+          # branch that carried an earlier PR would look like it already has one and the release
+          # would finish with nothing to merge.
           if ! OPEN_PRS="$(gh pr list --repo "$REPOSITORY" --head "$HEAD_BRANCH" \
                              --state open --json number --jq 'length')"; then
             echo "::warning::could not list open PRs for ${HEAD_BRANCH}; publish proceeds. $WARN"
@@ -327,66 +299,22 @@ jobs:
 
           echo "Release PR for ${HEAD_BRANCH} is open; merge it manually into main."
 
-          # --- AUTO-MERGE DISABLED (PR is merged manually at the end) -----------------------------
-          # for attempt in 1 2 3 4 5 6; do
-          #   if gh pr merge "$HEAD_BRANCH" --merge; then
-          #     echo "Release PR merged into main."
-          #     exit 0
-          #   fi
-          #   # A failed `gh pr merge` can still have landed the merge (transient error after the
-          #   # merge, or a prior attempt). Treat an already-MERGED PR as success so we never fail a
-          #   # merge that actually happened — a false failure here would tempt a re-dispatch and
-          #   # double-bump on top of the already-merged version.
-          #   STATE="$(gh pr view "$HEAD_BRANCH" --json state --jq .state 2>/dev/null || true)"
-          #   if [ "$STATE" = "MERGED" ]; then
-          #     echo "Release PR already merged into main."
-          #     exit 0
-          #   fi
-          #   echo "Merge not ready yet (attempt ${attempt}); waiting for mergeability..."
-          #   sleep 10
-          # done
-          # echo "::error::Release PR for ${HEAD_BRANCH} could not be merged into main."
-          # exit 1
+      # No branch-delete step while auto-merge is off: success() is now reached just by opening the
+      # PR, so deleting here would pull the branch out from under it. The repo's
+      # delete_branch_on_merge handles it after the manual merge.
 
-      # Branch cleanup is DISABLED while auto-merge is off: the release branch must survive until the
-      # PR is merged MANUALLY (this step runs on success(), which is now reached just by opening the
-      # PR, so leaving it enabled would delete the branch out from under the open PR). The repo's
-      # delete_branch_on_merge removes the branch after the manual merge instead.
-      # - name: Delete the merged release branch
-      #   if: ${{ success() }}
-      #   env:
-      #     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      #   run: |
-      #     BRANCH="${{ needs.prepare.outputs.branch }}"
-      #     git push origin --delete "$BRANCH" || echo "branch ${BRANCH} already removed; nothing to delete"
-
-  # Delete the branch `prepare` created when a release fails or is cancelled BEFORE the tag was cut,
-  # so failed attempts stop littering the remote (runs 43784168924 and 43905004962 both had to be
-  # cleaned up by hand). It deletes a branch only when all of these hold: this run created it
-  # (`prepare.outputs.created`), no open PR targets it, and its tip carries no tag — the last check
-  # made against origin inside the step, not from a job output. Once the tag exists the branch is
-  # kept, because the tag and GitHub Release are left in place on failure and that branch holds the
-  # only copy of the commit they point at.
+  # Delete the branch `prepare` created when a release fails or is cancelled BEFORE the tag was cut.
+  # Deletes only when this run created it, no open PR targets it, and its tip carries no tag (that
+  # last check runs against origin inside the step, not from a job output). Once the tag exists the
+  # branch is KEPT: the tag and Release survive a failure, and the branch holds the only copy of the
+  # commit they point at.
   cleanup-on-failure:
-    # `pure-wheel-test` is not listed: it is an ancestor through `release`, and `failure()` covers
-    # the whole dependency chain, so naming it again adds nothing.
+    # `pure-wheel-test` is an ancestor through `release` and failure() covers the whole chain.
     needs: [prepare, release]
-    # Two conditions here; the "was it tagged?" test is done inside the step against origin, NOT
-    # from a job output -- see the step body for why.
-    #   failure() || cancelled()  -- failure() alone is false for a cancelled run, which used to
-    #                                leave the branch behind on every cancel.
-    #   created == 'true'         -- only ever delete a branch THIS run created.
-    #
-    # TWO KNOWN LIMITATIONS, both accepted. Each one degrades to "the branch is left on origin",
-    # which is the behaviour this job replaced, so neither can delete something it should not:
-    #
-    #  1. Whether a not-yet-started job reliably starts once a run is CANCELLED is not something we
-    #     have verified, and the docs do not state it. If it does not, a cancelled release leaves
-    #     its branch behind exactly as before.
-    #  2. `created` is written to $GITHUB_OUTPUT by the resolve step, and a step killed mid-flight
-    #     publishes no outputs at all. A cancel landing between `git push -u` and the end of that
-    #     step therefore leaks the branch with this job's own guard switched off. Writing the output
-    #     earlier does not help, since outputs only materialise when the step completes.
+    # cancelled() is needed because failure() alone is false for a cancelled run. Both known
+    # limitations degrade to "branch left on origin" -- never to deleting something it should not:
+    # a job may not start at all once a run is cancelled, and `created` never materialises if the
+    # resolve step is killed between `git push -u` and its end, disabling this guard.
     if: >-
       ${{ (failure() || cancelled())
           && needs.prepare.outputs.created == 'true' }}
@@ -411,16 +339,11 @@ jobs:
             *) echo "Not an auto-created branch name ($BRANCH); leaving it."; exit 0 ;;
           esac
 
-          # --repo is mandatory: this job has no checkout, and `gh` resolves the repository from
-          # --repo, GH_REPO or a git remote -- never from GITHUB_REPOSITORY. Without it the call
-          # exits 1 ("failed to run git: fatal: not a git repository") on every run, and swallowing
-          # that error made this guard unreachable, so the branch was deleted even under an open PR.
-          # `pr list --state open` rather than `pr view`, because `pr view <branch>` also resolves
-          # closed and merged PRs, which would block cleanup of a reused branch name forever.
-          # `if !`-guarded like the release job's copy (see the "Open the release PR" step): under
-          # `set -e` a bare `OPEN_PRS="$(gh pr list ...)"` aborts this step on a transient `gh` error,
-          # taking the job red with the branch left behind by accident. Capturing and testing the
-          # exit status keeps the branch deliberately, with a warning, when the lookup cannot run.
+          # --repo is mandatory: this job has no checkout, and `gh` never reads GITHUB_REPOSITORY.
+          # Without it every call exits 1 and this guard becomes unreachable. `--state open` because
+          # `pr view <branch>` also resolves closed and merged PRs, blocking cleanup of a reused
+          # branch name forever. `if !`-guarded so a transient `gh` error keeps the branch
+          # deliberately, with a warning, instead of aborting under `set -e`.
           if ! OPEN_PRS="$(gh pr list --repo "$REPOSITORY" --head "$BRANCH" \
                              --state open --json number --jq 'length')"; then
             echo "::warning::could not list open PRs for $BRANCH; keeping the branch to be safe"

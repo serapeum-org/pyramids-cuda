@@ -1,16 +1,13 @@
 name: pypi-release
 
-# The canonical PyPI publisher for this pure-Python plugin: build the sdist + the one universal
-# `py3-none-any` wheel and upload them to PyPI.
+# Builds the sdist + the one universal `py3-none-any` wheel and uploads them to PyPI.
 #
-# Triggered on GitHub Release *publication* (`release: published`), which github-release.yml creates
-# at the bumped tag. That trigger is the right one for a pure-Python package: the event carries the
-# tag, so checking it out gives the bumped tree (no `release-ref` artifact dance is needed — that is
-# only required by pyramids-lazy's native-wheel bundler, which this repo does not have), and a DRAFT
-# release never fires `published`, so a draft dispatch cuts the tag without ever publishing.
+# Triggered by `release: published` on the Release github-release.yml cuts at the bumped tag: the
+# event carries the tag, so the checkout is the bumped tree, and a DRAFT release never fires
+# `published` -- so a draft dispatch cuts the tag without ever publishing.
 #
-# `workflow_dispatch` is kept as an admin-gated manual fallback (e.g. a re-publish after a transient
-# PyPI/network failure). It publishes whatever `github.ref` points at, so dispatch it from the tag.
+# workflow_dispatch is a manual fallback (e.g. after a transient PyPI failure). It publishes
+# whatever `github.ref` points at, so dispatch it FROM THE TAG.
 
 on:
   release:
@@ -65,7 +62,7 @@ jobs:
       - name: Build and publish the sdist + universal wheel
         # serapeum-org/github-actions is a monorepo: one commit carries the release tag for every
         # action in it, so 961524 is the dereferenced commit for pypi-release/v1.0.4.
-        uses: serapeum-org/github-actions/actions/release/pypi@961524686fb512c05ca8e4c7bfe81ba68eef4dda # pypi-release/v1.0.4
+        uses: serapeum-org/github-actions/actions/release/pypi@ef83a5f05b2d450406dc1da3c91dfa5e3f7701da # pypi-release/v1.1.0
         with:
           pypi-username: __token__
           pypi-password: ${{ secrets.PYPI_PUBLISH }}

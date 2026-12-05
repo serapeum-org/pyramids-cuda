@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
         with:
           environments: ${{ matrix.environment }}
           activate-environment: ${{ matrix.environment }}
@@ -51,23 +51,16 @@ jobs:
           version: v0.84.2
 
       - name: Audit dependencies with pip-audit
-        # pip-audit checks installed packages against the PyPI/OSV advisory DB. Conda
-        # and PyPI packages both carry site-packages metadata, so a `pip freeze` of the
-        # resolved env captures the whole tree; we audit that pinned list. pip-audit is
-        # run via pipx so it is never added to the project's own dependency graph.
-        # No --strict: a conda-only package with no PyPI advisory record is skipped
-        # rather than failing the run — the job fails only when a real vulnerability is
-        # reported (pip-audit exits non-zero). The `== ` grep also drops any direct-URL
-        # or git pin (e.g. an unreleased pyramids-core), which pip-audit cannot resolve.
+        # Audits a `pip freeze` of the resolved env (conda and PyPI packages both carry
+        # site-packages metadata, so the freeze captures the whole tree). Run via pipx so it never
+        # enters the project's own dependency graph. No --strict, so a conda-only package with no
+        # PyPI advisory record is skipped rather than failing; the `== ` grep drops direct-URL and
+        # git pins, which pip-audit cannot resolve.
         run: |
-          # Pin pip-audit to the SAME interpreter as the matrix env so it never tries to
-          # resolve a package the freeze pinned for a different Python (e.g. a cp314/cp315
-          # -only wheel) against pipx's default interpreter. The capture is failure-safe: a
-          # command substitution inside an assignment is masked under `set -e`, so a broken
-          # probe would otherwise leave PYBIN empty and surface as a confusing pipx error.
-          # The `[ -x "$PYBIN" ]` check is the real guard (it also catches that masked
-          # failure); `| tail -n1` additionally drops a leading banner line should a future
-          # pixi print one to stdout.
+          # Pin pip-audit to the matrix env's interpreter, or it resolves a cp314/cp315-only wheel
+          # against pipx's default Python. `set -e` masks a failed command substitution inside an
+          # assignment, so the `[ -x "$PYBIN" ]` check below is the real guard; `tail -n1` drops any
+          # banner pixi might print.
           PYBIN="$(pixi run -e ${{ matrix.environment }} python -c 'import sys; print(sys.executable)' | tail -n1)"
           if [ ! -x "$PYBIN" ]; then
             echo "::error::could not locate the ${{ matrix.environment }} interpreter (got '$PYBIN')"

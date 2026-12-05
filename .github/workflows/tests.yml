@@ -8,11 +8,9 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs on PRs: a new push to a PR cancels the previous in-progress run
-# instead of letting both compete for the (limited, especially macOS) hosted-runner pool.
-# main is exempt — every commit merged to main must run the full suite independently, so a
-# later merge never cancels an earlier commit's verification. main gets a unique run_id group
-# (never shared, never cancelled); PRs keep the per-ref group with cancel-in-progress.
+# A new push to a PR cancels the previous run. main is EXEMPT -- it gets a unique run_id group, so
+# every commit merged to main is verified independently and a later merge never cancels an earlier
+# commit's run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -43,7 +41,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
-        uses: serapeum-org/github-actions/actions/python-setup/pixi@6c0a569b67c149c4648c75495544732cba2d0eca # pixi/v1.2.2
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
         with:
           environments: ${{ matrix.environment }}
           activate-environment: ${{ matrix.environment }}
