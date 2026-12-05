@@ -104,11 +104,6 @@ platforms = [
     { platform = "osx-arm64", macos = "14.0" },
 ]
 
-# numpy from conda-forge: it has the cp315 build PyPI still lacks.
-[tool.pixi.dependencies]
-python = ">=3.11,<3.16"
-numpy = ">=2.0.0"
-
 # One feature per supported Python, for the CI matrix. The 3.13+ build globs exclude the free-threaded
 # interpreter (`_cp313t`), which has no matching conda stack.
 [tool.pixi.feature.py311.dependencies]
@@ -135,7 +130,7 @@ py312 = { features = ["dev", "py312"], solve-group = "py312" }
 py313 = { features = ["dev", "py313"], solve-group = "py313" }
 py314 = { features = ["dev", "py314"], solve-group = "py314" }
 py315 = { features = ["dev", "py315"], solve-group = "py315" }
-docs = { features = ["dev", "docs"], solve-group = "docs" }
+docs = { features = ["dev", "docs", "py314"], solve-group = "docs" }
 
 [tool.pixi.tasks]
 test = { cmd = "pytest -vvv", description = "Run the test suite" }
