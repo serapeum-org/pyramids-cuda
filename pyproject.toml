@@ -43,13 +43,29 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The CUDA runtime for the GPU kernels. Pick the extra that matches the installed NVIDIA driver:
-# `cuda12` for CUDA 12.x / 13.x drivers (the common case), `cuda11` for the 11.x line. These pull the
-# pre-built CuPy wheels, which bundle the CUDA runtime, so no separate CUDA Toolkit / nvcc install is
-# needed. These are PyPI-only extras; the pixi environments stay CPU-only (see the comment on
-# [tool.pixi.pypi-dependencies] below for the local-GPU setup).
-cuda12 = ["cupy-cuda12x>=13.0.0"]
-cuda11 = ["cupy-cuda11x>=13.0.0"]
+# The CUDA runtime for the GPU kernels — PEP 621 extras, and ALSO how the GPU gets into the pixi `dev`
+# environment: pixi derives a feature from each extra, so the environments table composes `cuda12`
+# directly and nothing GPU-related needs a tool-specific dependency table.
+#
+# Pick the extra matching the installed NVIDIA driver: `cuda12` for CUDA 12.x / 13.x (the common case),
+# `cuda11` for the 11.x line. Both pull pre-built CuPy wheels that bundle the CUDA runtime, so no
+# separate CUDA Toolkit / nvcc install is needed.
+#
+# The PEP 508 marker is what keeps this installable everywhere. CuPy publishes wheels only for
+# manylinux x86_64/aarch64 and win_amd64 — there is NO macOS wheel at all, and none for win-arm64. The
+# marker excludes darwin and narrows to the three architectures that have wheels, so:
+#   - `pip install 'pyramids-cuda[cuda12]'` on a Mac installs cleanly and reports no device, instead
+#     of failing to resolve;
+#   - the pixi lock stays solvable on osx-64 / osx-arm64 with no per-target table.
+# `in` on a marker is a SUBSTRING test, so the quoted list must keep the exact wheel spellings
+# ('AMD64' is Windows', 'aarch64' is manylinux's); 'ARM64' and macOS 'arm64' are not substrings of it.
+# One gap no marker can express: musllinux, which CuPy also skips — Alpine users build CuPy themselves.
+cuda12 = [
+    "cupy-cuda12x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
+]
+cuda11 = [
+    "cupy-cuda11x>=13.0.0; sys_platform != 'darwin' and platform_machine in 'x86_64 AMD64 aarch64'",
+]
 
 # How pyramids-core discovers this backend. core's `require_gpu_backend()` resolves the
 # `pyramids.gpu_backend` group and routes GPU-offloadable kernels (focal/terrain, the compute-bound
@@ -91,6 +107,12 @@ dev = [
     "nbval>=0.11.0",
     "pre-commit>=3.7.1",
     "pre-commit-hooks>=4.6.0",
+    # The CPU reference the focal benchmark measures the GPU against: `benchmarks/bench_focal.py`
+    # imports scipy.ndimage beside cupyx.scipy.ndimage. It already arrives transitively (pyramids-core
+    # declares scipy>=1.10.0), so this is not what puts it in the environment — it makes a direct
+    # import a direct dependency, so the harness cannot break silently if core ever drops scipy. Not
+    # a runtime dependency of the package; nothing in src/ imports it.
+    "scipy>=1.10.0",
     # `pip` so `python -m pip freeze` works in the conda-based pixi envs — the pip-audit workflow
     # relies on it, and a bare conda env does not ship pip.
     "pip",
@@ -153,51 +175,21 @@ python = { version = "3.15.*", build = "*_cp315" }
 [tool.pixi.pypi-dependencies]
 pyramids-cuda = { path = ".", editable = true }
 
-# The GPU runtime for the `dev` environment. This is a GPU backend, so the main development
-# environment is GPU-capable by default — no "install the extra on top of dev" step, and no separate
-# `gpu` environment to remember.
-#
-# CuPy cannot simply go in [tool.pixi.dependencies]: it publishes NO macOS wheel at all
-# (manylinux x86_64/aarch64 + win_amd64 only), so a workspace-wide dependency would make the osx-64 /
-# osx-arm64 legs of the lock unsolvable. Scoping it to the win-64 and linux-64 TARGETS of this feature
-# keeps the lock solvable on all four platforms: a Mac resolves `dev` without CuPy and the
-# `gpu`-marked tests skip there, exactly as they do on CI.
-#
-# This feature is applied ONLY to `dev`, never to the py311..py315 CI legs: the hosted runners have no
-# NVIDIA device, so pulling a ~99 MB wheel into every matrix cell would buy nothing. The CI matrix
-# stays the CPU floor.
-#
-# Why cupy-cuda12x and not plain `cupy`: `cupy` on PyPI is sdist-only (a from-source build needing the
-# CUDA Toolkit and nvcc), and the prebuilt runtimes are two mutually exclusive distributions
-# (cupy-cuda12x / cupy-cuda11x). cuda12x covers CUDA 12.x and 13.x drivers — the common case. On a
-# CUDA 11 box, override locally with `pixi run -e dev python -m pip install 'cupy-cuda11x>=13'`.
-# Downstream pip users pick their runtime through this project's [cuda12] / [cuda11] extras instead,
-# which is why those extras still exist.
-[tool.pixi.feature.cuda.target.win-64.pypi-dependencies]
-cupy-cuda12x = ">=13.0.0"
-[tool.pixi.feature.cuda.target.linux-64.pypi-dependencies]
-cupy-cuda12x = ">=13.0.0"
-
-# SciPy is the CPU reference the focal benchmark measures the GPU against
-# (`benchmarks/bench_focal.py` imports scipy.ndimage next to cupyx.scipy.ndimage). It already arrives
-# transitively — pyramids-core declares `scipy>=1.10.0` — so this is not what puts it in the env; it
-# makes a DIRECT import a direct dependency, so the benchmark does not break silently if core ever
-# drops scipy. Not target-scoped: it resolves on every platform, so the harness runs even where the
-# GPU half is unavailable. It is not a runtime dependency of the package; nothing in src/ imports it.
-[tool.pixi.feature.cuda.dependencies]
-scipy = ">=1.10.0"
-
 [tool.pixi.environments]
-# `dev` is the GPU-capable development environment — the `cuda` feature puts CuPy in it on win-64 and
-# linux-64, so `test-all` and the benchmarks run here directly on a machine with an NVIDIA card.
+# `dev` is the GPU-capable development environment. `cuda12` here is the PEP 621 extra above — pixi
+# derives a feature from every extra and every PEP 735 dependency group, which is also where `dev` and
+# `docs` come from — so composing it installs CuPy on the platforms its marker allows, and `test-all`
+# and the benchmarks run here directly on a machine with an NVIDIA card.
 #
 # It is PINNED to 3.14 rather than floating to the newest Python: CuPy's wheels stop at cp314, so a
 # floating `dev` lands on 3.15 and the GPU half silently cannot install. 3.14 is the newest
 # CuPy-supported interpreter. (The py315 leg still covers 3.15 as a CPU-only CI target.)
 #
-# The per-Python legs run the CI matrix and stay CPU-only. `docs` adds the MkDocs stack in its own
-# solve-group so the docs libraries never perturb the test locks.
-dev = { features = ["dev", "cuda", "py314"], solve-group = "dev" }
+# `cuda12` is composed into `dev` ONLY, never into the py311..py315 legs: those are the CI matrix and
+# the hosted runners have no NVIDIA device, so pulling a ~99 MB wheel into every cell would buy
+# nothing. `docs` adds the MkDocs stack in its own solve-group so the docs libraries never perturb the
+# test locks.
+dev = { features = ["dev", "cuda12", "py314"], solve-group = "dev" }
 py311 = { features = ["dev", "py311"], solve-group = "py311" }
 py312 = { features = ["dev", "py312"], solve-group = "py312" }
 py313 = { features = ["dev", "py313"], solve-group = "py313" }
@@ -205,7 +197,11 @@ py314 = { features = ["dev", "py314"], solve-group = "py314" }
 py315 = { features = ["dev", "py315"], solve-group = "py315" }
 docs = { features = ["dev", "docs"], solve-group = "docs" }
 
-[tool.pixi.feature.dev.tasks]
+# Workspace-level, so every environment gets them. (Tasks are the one thing here with no PEP
+# equivalent — no standard describes a runnable command — so they stay under [tool.pixi]; keeping them
+# at the workspace level rather than on a feature is what lets the CI matrix call `main` in py311..py315
+# without each leg having to compose a task-carrying feature.)
+[tool.pixi.tasks]
 test = { cmd = "pytest -vvv", description = "Run the test suite" }
 # main / test-all: coverage-producing runs (XML for Codecov, term-missing for local reading),
 # mirroring the shared pixi task names across the org's repos. `not gpu` keeps the CPU CI floor green

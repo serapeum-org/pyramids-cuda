@@ -17,8 +17,9 @@ pixi run -e dev test-all        # everything, incl. gpu-marked tests (needs a de
 pixi run -e dev pytest -m gpu   # only the GPU tests
 ```
 
-`dev` carries the CuPy runtime on `win-64` and `linux-64` (the `cuda` feature in `pyproject.toml`), so
-there is no separate GPU environment and no extra install step. On macOS, where CuPy publishes no
+`dev` carries the CuPy runtime, so there is no separate GPU environment and no extra install step: it
+composes the `cuda12` extra from `[project.optional-dependencies]`, whose PEP 508 marker limits CuPy to
+the platforms that have wheels. On macOS, where CuPy publishes no
 wheel at all, `dev` resolves without it and the `gpu`-marked tests skip — the same thing that happens
 on CI. On a CUDA 11 box, swap the runtime in place:
 
@@ -36,8 +37,8 @@ GitHub-hosted runners have no GPU, so the `main` task deselects `gpu`. The GPU t
 machine with an NVIDIA card. Once a GPU runner is available (a self-hosted box or a paid GPU larger
 runner), a dedicated job will run `-m gpu` there; the CPU matrix stays the floor.
 
-The `py311`–`py315` matrix environments are therefore CPU-only on purpose: the `cuda` feature is
-applied to `dev` alone, so CI never downloads a ~99 MB CuPy wheel into a cell that has no device to
+The `py311`–`py315` matrix environments are therefore CPU-only on purpose: the `cuda12` extra is
+composed into `dev` alone, so CI never downloads a ~99 MB CuPy wheel into a cell that has no device to
 use it on. `py315` also *cannot* carry CuPy — its wheels stop at cp314, which is why `dev` is pinned
 to 3.14 rather than floating to the newest interpreter.
 

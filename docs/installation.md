@@ -32,7 +32,7 @@ Two consequences worth knowing:
 
 - **macOS gets no GPU.** CuPy publishes no macOS wheel at all, so `dev` resolves without it there and
   the `gpu`-marked tests skip — exactly as they do on CI. The lock stays solvable on all four
-  platforms because the CuPy dependency is scoped to the `win-64` and `linux-64` targets.
+  platforms because the PEP 508 marker on the extra excludes the platforms that have no wheel.
 - **`dev` is pinned to Python 3.14**, not floating to the newest. CuPy's wheels stop at cp314, so a
   floating `dev` would land on 3.15 and lose the GPU half silently. The `py315` matrix environment
   still covers 3.15 as a CPU target.
