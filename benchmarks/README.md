@@ -6,20 +6,19 @@ shipping (the benchmark-first rule; see `../docs/reference/kernels.md`).
 
 ## Running
 
-Install the GPU runtime (matching your NVIDIA driver) and SciPy into any Python 3.11–3.13 environment,
-then run the script directly:
+The `dev` environment already has everything the harness needs — CuPy (on `win-64` / `linux-64`) and
+SciPy — so on a machine with an NVIDIA card it is a one-liner:
+
+```bash
+pixi run -e dev python benchmarks/bench_focal.py   # writes benchmarks/results-<gpu>.md
+```
+
+Outside pixi, install the GPU runtime matching your NVIDIA driver plus SciPy into any Python 3.11–3.14
+environment (CuPy's wheels stop at cp314) and run the script directly:
 
 ```bash
 pip install 'cupy-cuda12x>=13' scipy      # or cupy-cuda11x for CUDA 11.x
-python benchmarks/bench_focal.py          # writes benchmarks/results-<gpu>.md
-```
-
-With the pixi envs, use a CuPy-capable interpreter (CuPy ships no cp315 wheel, so not the `dev` env
-which floats to the newest Python):
-
-```bash
-pixi run -e py312 python -m pip install 'cupy-cuda12x>=13' scipy
-pixi run -e py312 python benchmarks/bench_focal.py
+python benchmarks/bench_focal.py
 ```
 
 ## `bench_focal.py`

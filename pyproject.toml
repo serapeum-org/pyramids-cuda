@@ -150,19 +150,54 @@ python = { version = "3.14.*", build = "*_cp314" }
 [tool.pixi.feature.py315.dependencies]
 python = { version = "3.15.*", build = "*_cp315" }
 
-# The pixi environments are deliberately CPU-ONLY — that is the CI floor. CuPy is NOT a pixi
-# dependency: its wheels exist only for NVIDIA x86_64/aarch64 on Linux/Windows and only for some
-# Python ABIs (no osx-arm64, no cp315), so adding it here would make the cross-platform lock
-# unsolvable. For a LOCAL GPU machine, install the CuPy runtime from the PyPI extra on top of the dev
-# env — `pip install 'pyramids-cuda[cuda12]'` (or `[cuda11]`) — then the `gpu`-marked tests light up.
 [tool.pixi.pypi-dependencies]
 pyramids-cuda = { path = ".", editable = true }
 
+# The GPU runtime for the `dev` environment. This is a GPU backend, so the main development
+# environment is GPU-capable by default — no "install the extra on top of dev" step, and no separate
+# `gpu` environment to remember.
+#
+# CuPy cannot simply go in [tool.pixi.dependencies]: it publishes NO macOS wheel at all
+# (manylinux x86_64/aarch64 + win_amd64 only), so a workspace-wide dependency would make the osx-64 /
+# osx-arm64 legs of the lock unsolvable. Scoping it to the win-64 and linux-64 TARGETS of this feature
+# keeps the lock solvable on all four platforms: a Mac resolves `dev` without CuPy and the
+# `gpu`-marked tests skip there, exactly as they do on CI.
+#
+# This feature is applied ONLY to `dev`, never to the py311..py315 CI legs: the hosted runners have no
+# NVIDIA device, so pulling a ~99 MB wheel into every matrix cell would buy nothing. The CI matrix
+# stays the CPU floor.
+#
+# Why cupy-cuda12x and not plain `cupy`: `cupy` on PyPI is sdist-only (a from-source build needing the
+# CUDA Toolkit and nvcc), and the prebuilt runtimes are two mutually exclusive distributions
+# (cupy-cuda12x / cupy-cuda11x). cuda12x covers CUDA 12.x and 13.x drivers — the common case. On a
+# CUDA 11 box, override locally with `pixi run -e dev python -m pip install 'cupy-cuda11x>=13'`.
+# Downstream pip users pick their runtime through this project's [cuda12] / [cuda11] extras instead,
+# which is why those extras still exist.
+[tool.pixi.feature.cuda.target.win-64.pypi-dependencies]
+cupy-cuda12x = ">=13.0.0"
+[tool.pixi.feature.cuda.target.linux-64.pypi-dependencies]
+cupy-cuda12x = ">=13.0.0"
+
+# SciPy is the CPU reference the focal benchmark measures the GPU against
+# (`benchmarks/bench_focal.py` imports scipy.ndimage next to cupyx.scipy.ndimage). It already arrives
+# transitively — pyramids-core declares `scipy>=1.10.0` — so this is not what puts it in the env; it
+# makes a DIRECT import a direct dependency, so the benchmark does not break silently if core ever
+# drops scipy. Not target-scoped: it resolves on every platform, so the harness runs even where the
+# GPU half is unavailable. It is not a runtime dependency of the package; nothing in src/ imports it.
+[tool.pixi.feature.cuda.dependencies]
+scipy = ">=1.10.0"
+
 [tool.pixi.environments]
-# `dev` is the local newest-float convenience env (CPU). The per-Python legs run the CI matrix.
-# `docs` adds the MkDocs stack in its own solve-group so the docs libraries never perturb the test
-# locks.
-dev = { features = ["dev"], solve-group = "default" }
+# `dev` is the GPU-capable development environment — the `cuda` feature puts CuPy in it on win-64 and
+# linux-64, so `test-all` and the benchmarks run here directly on a machine with an NVIDIA card.
+#
+# It is PINNED to 3.14 rather than floating to the newest Python: CuPy's wheels stop at cp314, so a
+# floating `dev` lands on 3.15 and the GPU half silently cannot install. 3.14 is the newest
+# CuPy-supported interpreter. (The py315 leg still covers 3.15 as a CPU-only CI target.)
+#
+# The per-Python legs run the CI matrix and stay CPU-only. `docs` adds the MkDocs stack in its own
+# solve-group so the docs libraries never perturb the test locks.
+dev = { features = ["dev", "cuda", "py314"], solve-group = "dev" }
 py311 = { features = ["dev", "py311"], solve-group = "py311" }
 py312 = { features = ["dev", "py312"], solve-group = "py312" }
 py313 = { features = ["dev", "py313"], solve-group = "py313" }

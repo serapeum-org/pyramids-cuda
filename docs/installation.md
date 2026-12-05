@@ -17,20 +17,32 @@ does not always have CUDA.
 ## Development environment (pixi)
 
 ```bash
-pixi install -e dev          # CPU dev environment
+pixi install -e dev          # dev environment (GPU-capable on Linux/Windows)
 pixi run -e dev main         # the CPU test suite with coverage (GPU tests deselected)
+pixi run -e dev test-all     # the whole suite, incl. the gpu-marked tests
 pixi run -e dev lint         # ruff check + format
 pixi run -e dev typecheck    # mypy
 ```
 
-The pixi environments are **CPU-only** — that is the CI floor, and keeping CuPy out of them keeps the
-cross-platform lock solvable (CuPy has no osx-arm64 or cp315 wheels). On a machine with an NVIDIA
-device, add the CuPy runtime from the extra on top of the dev env and the `gpu`-marked tests light up:
+`dev` is the only environment you need: on `win-64` and `linux-64` it already includes the CuPy
+runtime, so on a machine with an NVIDIA card the `gpu`-marked tests and the benchmarks run with no
+extra install step. This is a GPU backend, so its development environment is GPU-capable by default.
+
+Two consequences worth knowing:
+
+- **macOS gets no GPU.** CuPy publishes no macOS wheel at all, so `dev` resolves without it there and
+  the `gpu`-marked tests skip — exactly as they do on CI. The lock stays solvable on all four
+  platforms because the CuPy dependency is scoped to the `win-64` and `linux-64` targets.
+- **`dev` is pinned to Python 3.14**, not floating to the newest. CuPy's wheels stop at cp314, so a
+  floating `dev` would land on 3.15 and lose the GPU half silently. The `py315` matrix environment
+  still covers 3.15 as a CPU target.
+
+On a CUDA 11 driver, swap the runtime in the env:
 
 ```bash
-pixi run -e dev python -m pip install 'cupy-cuda12x>=13'   # or cupy-cuda11x, matching your driver
-pixi run -e dev test-all                                   # now runs the gpu-marked tests too
+pixi run -e dev python -m pip install 'cupy-cuda11x>=13'
 ```
 
-CI has no GPU, so `main` runs with `-m "not gpu"` — the CPU floor. The GPU-marked tests run locally on
-a machine with a device, and will run in CI only once a GPU runner is wired up.
+The `py311`–`py315` matrix environments stay CPU-only — that is the CI floor. CI has no GPU, so `main`
+runs with `-m "not gpu"`; the GPU-marked tests run locally and will run in CI only once a GPU runner is
+wired up.
