@@ -19,7 +19,17 @@ stubs.
 
 from __future__ import annotations
 
-from pyramids_cuda import _device
+from typing import TYPE_CHECKING
+
+from pyramids_cuda import _device, _optional
+
+if TYPE_CHECKING:
+    import numpy as np
+
+#: GPU focal kernels wired through the ``pyramids.gpu_backend`` seam, mapped to the window builder
+#: core names when it offloads. Only ``box_mean`` is live; core's ``_GPU_FOCAL_CROSSOVER`` likewise
+#: wires only ``box_mean`` today. An ``op`` outside this set is a programming error on core's side.
+_FOCAL_OPS = frozenset({"box_mean"})
 
 #: The GPU-backend contract version this backend implements. Must stay ``>=`` core's future
 #: ``GPU_BACKEND_API_VERSION`` once the ``pyramids.gpu_backend`` seam ships; a breaking change to the
@@ -65,6 +75,68 @@ class CudaGpuBackend:
             "device_count": _device.device_count(),
             "device_name": _device.device_name(),
         }
+
+    def focal_gpu(self, block: np.ndarray, op: str, *, radius: int) -> np.ndarray:
+        """Run a focal window kernel on the GPU and return a host array.
+
+        core offloads a focal kernel here as ``focal_gpu(block, op, radius=radius)`` once the raster
+        clears the measured crossover, wrapping the result in ``numpy.asarray(...)``. The only wired
+        ``op`` is ``"box_mean"`` (core's ``_GPU_FOCAL_CROSSOVER`` wires only that); ``slope`` needs a
+        richer parameter contract and is deferred. An unsupported ``op`` raises **before** CuPy is
+        touched, so core's guarded wrapper logs and falls back to its NumPy kernel rather than taking
+        a wrong answer — the package therefore also imports cleanly where no CuPy wheel exists.
+
+        The box mean is a **normalized convolution**, reproducing core's CPU kernel exactly: finite
+        cells are averaged over a ``(2*radius+1)``-side ``mode="reflect"`` window, each window is
+        rescaled by its valid fraction so zero-filled no-data cells do not drag the mean toward zero,
+        and a cell whose whole window is no-data comes back NaN — a gap stays a gap. The result is
+        copied back to the host because ``numpy.asarray`` refuses an implicit CuPy-to-NumPy
+        conversion, so core needs a real ``numpy.ndarray``.
+
+        Args:
+            block: The (already NaN-blanked) input block, float32 or float64.
+            op: The focal kernel identity; only ``"box_mean"`` is supported.
+            radius: Half-window in pixels; the window side is ``2*radius+1``.
+
+        Returns:
+            The float64 valid-only window mean as a host ``numpy.ndarray``, NaN where the whole
+            window was no-data.
+
+        Raises:
+            ValueError: When ``op`` is not a wired focal kernel (naming the offending op).
+            CudaExtraNotInstalled: When CuPy is not installed on this platform.
+
+        Examples:
+            - An unsupported op is rejected up front, before any CuPy import, so core can fall back:
+                ```python
+                >>> import numpy as np
+                >>> from pyramids_cuda.backend import backend
+                >>> try:
+                ...     backend.focal_gpu(np.zeros((3, 3)), "slope", radius=1)
+                ... except ValueError as exc:
+                ...     print(exc)
+                pyramids-cuda has no GPU focal kernel for op 'slope'; the only wired kernel is box_mean.
+
+                ```
+        """
+        if op not in _FOCAL_OPS:
+            wired = ", ".join(sorted(_FOCAL_OPS))
+            raise ValueError(
+                f"pyramids-cuda has no GPU focal kernel for op {op!r}; "
+                f"the only wired kernel is {wired}."
+            )
+        cupy = _optional.import_cupy()
+        ndimage = _optional.import_cupyx_ndimage()
+        size = 2 * radius + 1
+        source = cupy.asarray(block)
+        valid = cupy.isfinite(source)
+        weight = ndimage.uniform_filter(
+            valid.astype(cupy.float64), size=size, mode="reflect"
+        )
+        filled = cupy.where(valid, source, 0)
+        total = ndimage.uniform_filter(filled, size=size, mode="reflect")
+        mean = cupy.where(weight > 0, total / weight, cupy.nan)
+        return cupy.asnumpy(mean)
 
 
 #: The singleton core resolves through the entry point. A single object, per the contract.

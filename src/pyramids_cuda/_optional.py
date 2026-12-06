@@ -79,3 +79,29 @@ def import_cupy() -> ModuleType:
             )
         ) from exc
     return module
+
+
+def import_cupyx_ndimage() -> ModuleType:
+    """Import and return ``cupyx.scipy.ndimage``, or raise a branded :class:`CudaExtraNotInstalled`.
+
+    The GPU image-filter module (``uniform_filter`` and friends) the focal kernels run on. Imported
+    lazily through this seam for the same reason as :func:`import_cupy`: it lives in the CuPy wheel,
+    which does not exist on every platform, so importing it at module top would break ``import
+    pyramids_cuda.backend`` on a GPU-less machine — exactly where the package must keep importing.
+
+    Returns:
+        The imported ``cupyx.scipy.ndimage`` module.
+
+    Raises:
+        CudaExtraNotInstalled: When CuPy is not installed, naming the wheel to install. A
+            ``ModuleNotFoundError`` subclass, so optional-import guards keep treating it as "absent".
+    """
+    try:
+        from cupyx.scipy import ndimage as module
+    except ImportError as exc:
+        raise CudaExtraNotInstalled(
+            cuda_hint(
+                "The GPU focal filter requires 'cupy', which is not installed here."
+            )
+        ) from exc
+    return module
