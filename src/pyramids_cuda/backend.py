@@ -19,17 +19,17 @@ benchmark and CPU-vs-GPU parity suite — never as raising stubs.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyramids_cuda import _device, _optional
 
 if TYPE_CHECKING:
     import numpy as np
 
-#: GPU focal kernels wired through the ``pyramids.gpu_backend`` seam, mapped to the window builder
-#: core names when it offloads. Only ``box_mean`` is live; core's ``_GPU_FOCAL_CROSSOVER`` likewise
-#: wires only ``box_mean`` today. An ``op`` outside this set is a programming error on core's side.
-_FOCAL_OPS = frozenset({"box_mean"})
+#: GPU focal kernels wired through the ``pyramids.gpu_backend`` seam, matching the ops core's
+#: ``_GPU_FOCAL_CROSSOVER`` dispatches (``box_mean`` and ``slope``). An ``op`` outside this set is a
+#: programming error on core's side and is rejected before any CuPy import.
+_FOCAL_OPS = frozenset({"box_mean", "slope"})
 
 #: The GPU-backend contract version this backend implements. Must stay ``>=`` core's future
 #: ``GPU_BACKEND_API_VERSION`` once the ``pyramids.gpu_backend`` seam ships; a breaking change to the
@@ -76,31 +76,35 @@ class CudaGpuBackend:
             "device_name": _device.device_name(),
         }
 
-    def focal_gpu(self, block: np.ndarray, op: str, *, radius: int) -> np.ndarray:
+    def focal_gpu(self, block: np.ndarray, op: str, **kwargs: Any) -> np.ndarray:
         """Run a focal window kernel on the GPU and return a host array.
 
-        core offloads a focal kernel here as ``focal_gpu(block, op, radius=radius)`` once the raster
-        clears the measured crossover, wrapping the result in ``numpy.asarray(...)``. The only wired
-        ``op`` is ``"box_mean"`` (core's ``_GPU_FOCAL_CROSSOVER`` wires only that); ``slope`` needs a
-        richer parameter contract and is deferred. An unsupported ``op`` raises **before** CuPy is
-        touched, so core's guarded wrapper logs and falls back to its NumPy kernel rather than taking
-        a wrong answer — the package therefore also imports cleanly where no CuPy wheel exists.
+        core offloads a focal kernel here as ``focal_gpu(block, op, **gpu_kwargs)`` once the raster
+        clears the measured crossover, wrapping the result in ``numpy.asarray(...)``. Each op names
+        its own kernel parameters: ``box_mean`` takes ``radius``; ``slope`` takes ``cell_size`` and
+        ``units``. These are the ops core's ``_GPU_FOCAL_CROSSOVER`` dispatches. An unsupported ``op``
+        raises **before** CuPy is touched, so core's guarded wrapper logs and falls back to its NumPy
+        kernel rather than taking a wrong answer — the package therefore also imports cleanly where no
+        CuPy wheel exists.
 
-        The box mean is a **normalized convolution**, reproducing core's CPU kernel exactly: finite
-        cells are averaged over a ``(2*radius+1)``-side ``mode="reflect"`` window, each window is
-        rescaled by its valid fraction so zero-filled no-data cells do not drag the mean toward zero,
-        and a cell whose whole window is no-data comes back NaN — a gap stays a gap. The result is
-        copied back to the host because ``numpy.asarray`` refuses an implicit CuPy-to-NumPy
-        conversion, so core needs a real ``numpy.ndarray``.
+        Both kernels reproduce core's CPU result exactly and copy back to the host (``numpy.asarray``
+        refuses an implicit CuPy-to-NumPy conversion, so core needs a real ``numpy.ndarray``):
+
+        * ``box_mean`` — a **normalized convolution** over a ``(2*radius+1)``-side ``mode="reflect"``
+          window, rescaled by each window's valid fraction so zero-filled no-data does not drag the
+          mean down; a cell whose whole window is no-data comes back NaN (a gap stays a gap).
+        * ``slope`` — ``arctan(hypot(gradient(block, cell_size)))`` in degrees or radians; a NaN in
+          the block propagates one cell through the centred-difference gradient, exactly as core's
+          ``numpy.gradient`` kernel does.
 
         Args:
             block: The (already NaN-blanked) input block, float32 or float64.
-            op: The focal kernel identity; only ``"box_mean"`` is supported.
-            radius: Half-window in pixels; the window side is ``2*radius+1``.
+            op: The focal kernel identity; one of ``"box_mean"`` or ``"slope"``.
+            **kwargs: The op's kernel parameters — ``radius`` for ``box_mean``; ``cell_size`` and
+                ``units`` (``"degrees"`` or ``"radians"``) for ``slope``.
 
         Returns:
-            The float64 valid-only window mean as a host ``numpy.ndarray``, NaN where the whole
-            window was no-data.
+            The float64 kernel result as a host ``numpy.ndarray``, NaN where the kernel was undefined.
 
         Raises:
             ValueError: When ``op`` is not a wired focal kernel (naming the offending op).
@@ -112,10 +116,10 @@ class CudaGpuBackend:
                 >>> import numpy as np
                 >>> from pyramids_cuda.backend import backend
                 >>> try:
-                ...     backend.focal_gpu(np.zeros((3, 3)), "slope", radius=1)
+                ...     backend.focal_gpu(np.zeros((3, 3)), "aspect")
                 ... except ValueError as exc:
                 ...     print(exc)
-                pyramids-cuda has no GPU focal kernel for op 'slope'; the only wired kernel is box_mean.
+                pyramids-cuda has no GPU focal kernel for op 'aspect'; wired kernels are box_mean, slope.
 
                 ```
         """
@@ -123,11 +127,13 @@ class CudaGpuBackend:
             wired = ", ".join(sorted(_FOCAL_OPS))
             raise ValueError(
                 f"pyramids-cuda has no GPU focal kernel for op {op!r}; "
-                f"the only wired kernel is {wired}."
+                f"wired kernels are {wired}."
             )
-        return self._box_mean_gpu(
-            block, radius
-        )  # pragma: no cover - GPU path, see _box_mean_gpu
+        if op == "box_mean":  # pragma: no cover - GPU path, see _box_mean_gpu
+            result = self._box_mean_gpu(block, kwargs["radius"])
+        else:  # pragma: no cover - GPU path, see _slope_gpu
+            result = self._slope_gpu(block, kwargs["cell_size"], kwargs["units"])
+        return result  # pragma: no cover - GPU path
 
     def _box_mean_gpu(
         self, block: np.ndarray, radius: int
@@ -161,6 +167,38 @@ class CudaGpuBackend:
         total = ndimage.uniform_filter(filled, size=size, mode="reflect")
         mean = cupy.where(weight > 0, total / weight, cupy.nan)
         return cupy.asnumpy(mean)
+
+    def _slope_gpu(
+        self, block: np.ndarray, cell_size: float, units: str
+    ) -> np.ndarray:  # pragma: no cover
+        """Compute the terrain slope on the GPU, returning a host float64 array.
+
+        Split out of :meth:`focal_gpu` behind a single ``# pragma: no cover``: every statement needs
+        a live CUDA device (``cupy.gradient`` and friends have nothing to run on without one), so the
+        block is unreachable on the GPU-less CI floor and is exercised only by the
+        ``@pytest.mark.parity`` suite on a real device.
+
+        Reproduces core's CPU slope (``_focal.py::slope`` → ``_terrain.slope_from_gradient``): the
+        centred-difference gradient at `cell_size` spacing, then ``arctan(hypot(dz_dx, dz_dy))``, in
+        degrees (``units="degrees"``) or radians otherwise. ``hypot`` is sign-blind, so the gradient
+        order does not matter. core validated `units` before dispatch, so anything other than
+        ``"degrees"`` is treated as radians here rather than re-raising.
+
+        Args:
+            block: The (already NaN-blanked) input block, float32 or float64.
+            cell_size: The raster cell size used as the gradient spacing.
+            units: ``"degrees"`` or ``"radians"``.
+
+        Returns:
+            The per-cell slope magnitude as a host float64 ``numpy.ndarray``, NaN where the gradient
+            touched a no-data cell.
+        """
+        cupy = _optional.import_cupy()
+        source = cupy.asarray(block)
+        dz_dy, dz_dx = cupy.gradient(source, cell_size)
+        radians = cupy.arctan(cupy.hypot(dz_dx, dz_dy))
+        result = cupy.degrees(radians) if units == "degrees" else radians
+        return cupy.asnumpy(result.astype(cupy.float64))
 
 
 #: The singleton core resolves through the entry point. A single object, per the contract.
