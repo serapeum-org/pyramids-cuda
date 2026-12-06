@@ -72,6 +72,25 @@ class TestCubeReduceGpuParity:
             f"mann_kendall diverged, max abs diff {np.nanmax(np.abs(actual - expected))}"
         )
 
+    def test_mann_kendall_matches_cpu_with_ties(self):
+        """GPU mann_kendall matches core on heavily-tied data, exercising the tie-correction branch.
+
+        Test scenario:
+            Low-cardinality integer values create many exact ties, so the two ``run`` sweeps + the
+            tie-corrected variance (and the ``var>0`` guard) actually fire — the branch the
+            continuous-data test leaves on its trivial arm. GPU sort/compare on ties must agree with
+            core's ``_mann_kendall_stats`` tie handling.
+        """
+        rng = np.random.default_rng(11)
+        cube = rng.integers(0, 3, size=(8, 96, 96)).astype(np.float64)  # many ties
+        expected = mann_kendall_axis(cube, axis=0, alpha=0.05).reshape(4, -1)
+        block = cube.reshape(cube.shape[0], -1)
+        actual = backend.cube_reduce_gpu(block, "mann_kendall", alpha=0.05)
+        assert np.allclose(actual, expected, rtol=1e-7, atol=1e-9, equal_nan=True), (
+            f"mann_kendall tie-correction diverged, max abs diff "
+            f"{np.nanmax(np.abs(actual - expected))}"
+        )
+
     def test_sens_slope_matches_cpu(self):
         """GPU sens_slope matches core's `theil_sen_axis` per-pixel slope."""
         cube = _cube(10, 96, seed=2)
