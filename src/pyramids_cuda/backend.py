@@ -7,14 +7,14 @@
 ``runtime_checkable`` protocol demands the full lazy surface). See
 ``pyramids-core/planning/cuda/feasibility.md`` §3.2.
 
-**Status — scaffold.** The core seam does not exist yet, and no kernel ships here yet: the sequencing
-(recorded in the planning doc) is (1) a local benchmark proving a kernel beats NumPy end-to-end
-including the host↔device copy, then (2) core grows the ``pyramids.gpu_backend`` socket, then (3) the
-greenlit kernels land here behind it. So this backend currently exposes only what is real without a
-GPU or the core seam: the ``api_version`` handshake and the device-availability gate. The kernel
-methods (``focal_gpu``, ``cube_reduce_gpu`` for the compute-bound ``sens_slope`` / ``mann_kendall`` /
-``harmonic`` reductions) are added, one at a time, as each clears the benchmark — never as raising
-stubs.
+**Status.** The ``pyramids.gpu_backend`` seam now exists in ``pyramids-core`` (the
+``require_gpu_backend`` / ``require_gpu_method`` resolver), and the first kernel ships here:
+:meth:`CudaGpuBackend.focal_gpu` accelerates the ``box_mean`` focal filter, which cleared the
+end-to-end benchmark (the host↔device copy included) at the 256-pixel crossover core encodes. Beyond
+``focal_gpu`` the backend still exposes only the ``api_version`` handshake and the
+device-availability gate; the remaining kernels (``cube_reduce_gpu`` for the compute-bound
+``sens_slope`` / ``mann_kendall`` / ``harmonic`` reductions) land one at a time as each clears its own
+benchmark and CPU-vs-GPU parity suite — never as raising stubs.
 """
 
 from __future__ import annotations
