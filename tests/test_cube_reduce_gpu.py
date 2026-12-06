@@ -91,6 +91,26 @@ class TestCubeReduceGpuParity:
             f"{np.nanmax(np.abs(actual - expected))}"
         )
 
+    def test_sens_slope_single_step_is_all_nan(self):
+        """A 1-step block yields all-NaN (no pair to slope), matching core — and never divides by zero.
+
+        Test scenario:
+            core's dispatch gates on pixel count, not on the time length, so a (1, m) block can reach
+            the kernel. With fewer than two steps there is no ``i < j`` pair; the kernel must return
+            all-NaN like ``theil_sen_axis`` rather than raise on the zero-pair chunk arithmetic.
+        """
+        cube = _cube(1, 24, seed=9)
+        coord = np.arange(1, dtype=float)
+        expected = theil_sen_axis(cube, coord, axis=0).reshape(-1)
+        block = cube.reshape(cube.shape[0], -1)
+        actual = backend.cube_reduce_gpu(block, "sens_slope", coord=coord)
+        assert actual.shape == expected.shape, (
+            f"shape {actual.shape} != {expected.shape}"
+        )
+        assert np.isnan(actual).all() and np.isnan(expected).all(), (
+            "a 1-step slope must be all-NaN"
+        )
+
     def test_sens_slope_matches_cpu(self):
         """GPU sens_slope matches core's `theil_sen_axis` per-pixel slope."""
         cube = _cube(10, 96, seed=2)

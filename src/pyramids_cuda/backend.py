@@ -332,8 +332,12 @@ class CudaGpuBackend:
         x = cupy.asarray(coord, dtype=cupy.float64)
         t, m = flat.shape
         lower, upper = cupy.triu_indices(t, k=1)
-        dx = (x[upper] - x[lower])[:, None]
         pairs = int(lower.shape[0])
+        if pairs == 0:
+            # Fewer than two steps: no i<j pair, so every pixel's slope is NaN — matching core's
+            # theil_sen_axis. Returned here so the chunk-size division below never hits pairs == 0.
+            return cupy.asnumpy(cupy.full(m, cupy.nan, dtype=cupy.float64))
+        dx = (x[upper] - x[lower])[:, None]
         chunk = max(1, _CUBE_PAIR_BUDGET_BYTES // (pairs * 8 * 4))
         out = cupy.empty(m, dtype=cupy.float64)
         for start in range(0, m, chunk):
