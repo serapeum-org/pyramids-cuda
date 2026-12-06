@@ -125,6 +125,30 @@ class CudaGpuBackend:
                 f"pyramids-cuda has no GPU focal kernel for op {op!r}; "
                 f"the only wired kernel is {wired}."
             )
+        return self._box_mean_gpu(
+            block, radius
+        )  # pragma: no cover - GPU path, see _box_mean_gpu
+
+    def _box_mean_gpu(
+        self, block: np.ndarray, radius: int
+    ) -> np.ndarray:  # pragma: no cover
+        """Compute the box-mean normalized convolution on the GPU, returning a host array.
+
+        Split out of :meth:`focal_gpu` so the GPU-only body carries a single ``# pragma: no cover``:
+        every statement here needs a live CUDA device (``cupy.asarray`` and
+        ``cupyx.scipy.ndimage.uniform_filter`` have nothing to run on without one), so the block is
+        unreachable on the GPU-less CI floor and is exercised only by the ``@pytest.mark.parity``
+        suite on a real device. Keeping it in its own method means the pragma hides exactly the
+        unrunnable lines and nothing else, rather than scattering the marker down the kernel.
+
+        Args:
+            block: The (already NaN-blanked) input block, float32 or float64.
+            radius: Half-window in pixels; the window side is ``2*radius+1``.
+
+        Returns:
+            The float64 valid-only window mean as a host ``numpy.ndarray``, NaN where the whole
+            window was no-data.
+        """
         cupy = _optional.import_cupy()
         ndimage = _optional.import_cupyx_ndimage()
         size = 2 * radius + 1
