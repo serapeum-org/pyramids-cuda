@@ -12,6 +12,7 @@ from pyramids_cuda._optional import (
     cuda_hint,
     import_cupy,
     import_cupyx_ndimage,
+    import_cupyx_special,
 )
 
 _HAS_CUPY = importlib.util.find_spec("cupy") is not None
@@ -97,4 +98,31 @@ def test_import_cupyx_ndimage_can_be_monkeypatched_to_fail(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", _no_cupyx)
     with pytest.raises(CudaExtraNotInstalled) as excinfo:
         import_cupyx_ndimage()
+    assert "cupy" in str(excinfo.value)
+
+
+@pytest.mark.skipif(not _HAS_CUPY, reason="cupy not installed")
+def test_import_cupyx_special_returns_the_module_when_present():
+    """With CuPy installed, the special guard returns the GPU special-functions module itself."""
+    module = import_cupyx_special()
+    assert module.__name__ == "cupyx.scipy.special"
+    assert hasattr(module, "erfc"), "the mann_kendall kernel needs erfc"
+
+
+def test_import_cupyx_special_can_be_monkeypatched_to_fail(monkeypatch):
+    """Force the ImportError arm for the GPU special guard, to cover its branded raise everywhere."""
+    real_import = builtins.__import__
+
+    def _no_cupyx(name, *args, **kwargs):
+        if name == "cupyx" or name.startswith("cupyx."):
+            raise ImportError("blocked for the test")
+        return real_import(name, *args, **kwargs)
+
+    for name in [
+        n for n in __import__("sys").modules if n == "cupyx" or n.startswith("cupyx.")
+    ]:
+        monkeypatch.delitem(__import__("sys").modules, name, raising=False)
+    monkeypatch.setattr(builtins, "__import__", _no_cupyx)
+    with pytest.raises(CudaExtraNotInstalled) as excinfo:
+        import_cupyx_special()
     assert "cupy" in str(excinfo.value)
