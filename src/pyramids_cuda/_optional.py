@@ -105,3 +105,29 @@ def import_cupyx_ndimage() -> ModuleType:
             )
         ) from exc
     return module
+
+
+def import_cupyx_special() -> ModuleType:
+    """Import and return ``cupyx.scipy.special``, or raise a branded :class:`CudaExtraNotInstalled`.
+
+    The GPU special-functions module (``erfc`` and friends) the Mann-Kendall kernel uses for its
+    normal-tail p-value. Imported lazily through this seam for the same reason as
+    :func:`import_cupy`: it lives in the CuPy wheel, which does not exist on every platform, so a
+    module-top import would break ``import pyramids_cuda.backend`` on a GPU-less machine.
+
+    Returns:
+        The imported ``cupyx.scipy.special`` module.
+
+    Raises:
+        CudaExtraNotInstalled: When CuPy is not installed, naming the wheel to install. A
+            ``ModuleNotFoundError`` subclass, so optional-import guards keep treating it as "absent".
+    """
+    try:
+        from cupyx.scipy import special as module
+    except ImportError as exc:
+        raise CudaExtraNotInstalled(
+            cuda_hint(
+                "The GPU cube reductions require 'cupy', which is not installed here."
+            )
+        ) from exc
+    return module
