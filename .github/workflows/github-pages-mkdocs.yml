@@ -3,7 +3,8 @@ name: Deploy MkDocs
 # The warnings-as-errors `build-strict` gate, the main-branch site, and the versioned release docs
 # (mike). A pull request reaches build-strict only -- it builds the site and uploads an artifact but
 # never publishes, since a per-PR deploy would commit a whole site to the shared gh-pages branch.
-# Needs the ACTIONS_DEPLOY_TOKEN secret; mike creates gh-pages on the first successful run.
+# Needs no secret: the deploy jobs push gh-pages with the automatic GITHUB_TOKEN, and mike creates
+# that branch on the first successful run.
 
 # Least privilege: the top-level grant is read-only, and the two jobs that push to `gh-pages` ask
 # for write themselves, so the one job a pull request reaches gets nothing it does not need.
@@ -98,11 +99,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
         with:
+          # mkdocs/v2.0.0 dropped the deploy-token input: mike pushes gh-pages with the credentials
+          # this checkout persists. No token input, so that is the automatic GITHUB_TOKEN, which the
+          # `contents: write` above is enough for -- pushing a branch in this same repository needs
+          # no PAT.
           fetch-depth: 0
-          # mkdocs/v2.0.0 dropped the deploy-token input: mike now pushes gh-pages with the
-          # checkout's persisted credentials. Persist ACTIONS_DEPLOY_TOKEN, not the default
-          # GITHUB_TOKEN, whose pushes do not rebuild Pages.
-          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
 
       - uses: serapeum-org/github-actions/actions/mkdocs-deploy@71653ea9fc52dff9166b270614a41d7e42b3453a # mkdocs/v2.0.0
         with:
@@ -127,9 +128,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked]
         with:
+          # As in deploy-main: mike pushes gh-pages with the automatic GITHUB_TOKEN this checkout
+          # persists, which `contents: write` above covers.
           fetch-depth: 0
-          # mkdocs/v2.0.0 dropped deploy-token; mike pushes gh-pages with these credentials.
-          token: ${{ secrets.ACTIONS_DEPLOY_TOKEN }}
           # KNOWN CAVEAT: github-release.yml is dispatch-only, so head_branch here is the DISPATCH
           # ref -- normally `main`, not the `release/auto-*` branch it creates. Its release PR is
           # merged by hand, so on this path main carries neither the version bump nor the new
