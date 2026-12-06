@@ -7,7 +7,12 @@ import importlib.util
 
 import pytest
 
-from pyramids_cuda._optional import CudaExtraNotInstalled, cuda_hint, import_cupy
+from pyramids_cuda._optional import (
+    CudaExtraNotInstalled,
+    cuda_hint,
+    import_cupy,
+    import_cupyx_ndimage,
+)
 
 _HAS_CUPY = importlib.util.find_spec("cupy") is not None
 
@@ -61,3 +66,35 @@ def test_import_cupy_can_be_monkeypatched_to_fail(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", _no_cupy)
     with pytest.raises(CudaExtraNotInstalled):
         import_cupy()
+
+
+@pytest.mark.skipif(not _HAS_CUPY, reason="cupy not installed")
+def test_import_cupyx_ndimage_returns_the_module_when_present():
+    """With CuPy installed, the ndimage guard returns the GPU ndimage module itself."""
+    module = import_cupyx_ndimage()
+    assert module.__name__ == "cupyx.scipy.ndimage"
+    assert hasattr(module, "uniform_filter"), "the focal kernels need uniform_filter"
+
+
+def test_import_cupyx_ndimage_can_be_monkeypatched_to_fail(monkeypatch):
+    """Force the ImportError arm for the GPU ndimage guard, to cover its branded raise everywhere.
+
+    Blocks `cupyx` from the import system for the duration so `from cupyx.scipy import ndimage`
+    inside the guard fails, proving the branded translation runs on every platform (CI has no CuPy,
+    but this keeps the coverage honest where a developer does).
+    """
+    real_import = builtins.__import__
+
+    def _no_cupyx(name, *args, **kwargs):
+        if name == "cupyx" or name.startswith("cupyx."):
+            raise ImportError("blocked for the test")
+        return real_import(name, *args, **kwargs)
+
+    for name in [
+        n for n in __import__("sys").modules if n == "cupyx" or n.startswith("cupyx.")
+    ]:
+        monkeypatch.delitem(__import__("sys").modules, name, raising=False)
+    monkeypatch.setattr(builtins, "__import__", _no_cupyx)
+    with pytest.raises(CudaExtraNotInstalled) as excinfo:
+        import_cupyx_ndimage()
+    assert "cupy" in str(excinfo.value)
