@@ -139,6 +139,9 @@ test = { cmd = "pytest -vvv", description = "Run the test suite" }
 # `not gpu` keeps the CPU CI floor green on a runner with no NVIDIA device.
 main = { cmd = "pytest -vvv --cov=src/pyramids_cuda -m 'not live and not gpu' --cov-report=xml", description = "Run the main (CPU) test suite with coverage" }
 test-all = { cmd = "pytest -vvv --cov=src/pyramids_cuda --cov-report=xml --cov-report=term-missing", description = "Run the whole suite with coverage (needs a GPU for the gpu-marked tests)" }
+# `gpu` and `parity` are distinct device-gated markers, so select both to run everything that needs a
+# real NVIDIA device (the gpu-tests.yml GPU-runner job; skips cleanly where no device is present).
+gpu = { cmd = "pytest -vvv -m 'gpu or parity'", description = "Run the GPU/parity tests (needs an NVIDIA GPU + CuPy)" }
 lint = { cmd = "ruff check . && ruff format --check .", description = "Lint and format check" }
 pydocstyle = { cmd = "pydocstyle --convention=google --add-ignore=D403 src/pyramids_cuda", description = "Docstring style check" }
 precommit = { cmd = "pre-commit run --all-files", description = "Run all pre-commit hooks" }

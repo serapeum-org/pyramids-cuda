@@ -1,0 +1,62 @@
+name: GPU Tests
+
+# The @pytest.mark.gpu / @pytest.mark.parity tests need a real NVIDIA GPU + CuPy, which the standard
+# hosted runners in tests.yml (ubuntu/windows/macos) do not have -- there they skip cleanly. This
+# workflow runs them on a GitHub-hosted GPU larger runner, which is billed per minute.
+#
+# COST-GUARDED, two layers so the paid runner never starts without the owner's say-so:
+#   * Manual-only: the single trigger is workflow_dispatch -- the job never starts on a push or a PR.
+#     Starting a run needs write access to the repo.
+#   * Approval gate: the job runs in the `gpu` environment, whose required reviewer is the owner. A run
+#     PAUSES before the runner is provisioned (so zero GPU cost while pending) until that reviewer
+#     approves -- even a run someone else dispatched waits for the owner. Nobody else can make it bill.
+#
+# DORMANT until set up. The job is also gated on the variable GPU_CI_ENABLED == 'true' and targets the
+# runner named by GPU_RUNNER_LABEL; until both are set it is SKIPPED (never queued). One-time setup:
+#   1. Org Settings -> Actions -> Runners -> New GitHub-hosted runner -> a GPU image (Ubuntu + NVIDIA,
+#      CUDA 12.x so the cupy-cuda12x wheel loads). Public repo: on its runner group (Default) enable
+#      "Allow public repositories".
+#   2. Repo Settings -> Environments -> New environment "gpu" -> add yourself as a Required reviewer
+#      (leave "Prevent self-review" OFF so you can approve your own runs). Create this BEFORE step 3,
+#      or the first run auto-creates an unprotected `gpu` environment and skips the approval gate.
+#   3. Repo (or org) Settings -> Secrets and variables -> Actions -> Variables:
+#        GPU_RUNNER_LABEL = the runner's label (e.g. gpu-t4-linux)
+#        GPU_CI_ENABLED   = true
+# Flip GPU_CI_ENABLED off (anything but 'true') to pause GPU CI without removing this file.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gpu-tests:
+    # Skipped (not queued) until both variables are set, so this never hangs before the runner exists.
+    if: ${{ vars.GPU_CI_ENABLED == 'true' }}
+    runs-on: ${{ vars.GPU_RUNNER_LABEL }}
+    # Required-reviewer gate: the run pauses here (no runner provisioned, no cost) until the `gpu`
+    # environment's reviewer -- you -- approves. This is what keeps anyone else from billing the runner.
+    environment: gpu
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python (pixi)
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
+        with:
+          environments: dev
+          activate-environment: dev
+          cache: true
+          version: v0.84.2
+
+      # The `gpu` task runs `-m 'gpu or parity'` -- the on-device capstone plus the CPU-vs-GPU parity
+      # suites. --locked asserts the committed pixi.lock matches pyproject, as the CPU jobs do.
+      - name: Run GPU and parity tests
+        run: pixi run --locked -e dev gpu
