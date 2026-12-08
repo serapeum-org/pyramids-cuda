@@ -1,0 +1,54 @@
+name: GPU Tests
+
+# The @pytest.mark.gpu / @pytest.mark.parity tests need a real NVIDIA GPU + CuPy, which the standard
+# hosted runners in tests.yml (ubuntu/windows/macos) do not have -- there they skip cleanly. This
+# workflow runs them on a GitHub-hosted GPU larger runner.
+#
+# DORMANT by default. The job is gated on the repository (or org) variable GPU_CI_ENABLED == 'true'
+# and targets the runner named by the variable GPU_RUNNER_LABEL. Until an org admin provisions a GPU
+# larger runner and sets BOTH variables, the job is SKIPPED -- never queued -- so merging this file
+# changes nothing about current CI. One-time provisioning (org admin):
+#   1. Org Settings -> Actions -> Runners -> New GitHub-hosted runner -> a GPU image (Ubuntu + NVIDIA,
+#      CUDA 12.x so the cupy-cuda12x wheel loads); put it in a runner group this repo can use.
+#   2. Repo (or org) Settings -> Secrets and variables -> Actions -> Variables:
+#        GPU_RUNNER_LABEL = the runner's label (e.g. the group/runner name you chose)
+#        GPU_CI_ENABLED   = true
+# Flip GPU_CI_ENABLED back to anything but 'true' to pause GPU CI without removing this file.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Run cost-controlled: post-merge verification on main + on-demand via "Run workflow". Add a
+# `pull_request:` trigger here later if you want per-PR GPU checks (hosted GPU minutes are billed).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  gpu-tests:
+    # Skipped (not queued) until both variables are set, so this never hangs before the runner exists.
+    if: ${{ vars.GPU_CI_ENABLED == 'true' }}
+    runs-on: ${{ vars.GPU_RUNNER_LABEL }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python (pixi)
+        uses: serapeum-org/github-actions/actions/python-setup/pixi@71653ea9fc52dff9166b270614a41d7e42b3453a # pixi/v1.3.0
+        with:
+          environments: dev
+          activate-environment: dev
+          cache: true
+          version: v0.84.2
+
+      # The `gpu` task runs `-m 'gpu or parity'` -- the on-device capstone plus the CPU-vs-GPU parity
+      # suites. --locked asserts the committed pixi.lock matches pyproject, as the CPU jobs do.
+      - name: Run GPU and parity tests
+        run: pixi run --locked -e dev gpu
