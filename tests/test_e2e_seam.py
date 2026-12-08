@@ -24,10 +24,10 @@ import importlib.metadata
 import numpy as np
 import pytest
 from packaging.requirements import Requirement
-
-import pyramids_cuda  # noqa: F401 - ensures the distribution is importable before the metadata read
 from pyramids.base import _gpu_backend
 from pyramids.dataset import Dataset, DatasetCollection, GeoReference
+
+import pyramids_cuda  # noqa: F401 - ensures the distribution is importable before the metadata read
 from pyramids_cuda import _device
 from pyramids_cuda.backend import backend
 
@@ -67,7 +67,9 @@ def _core_requirement() -> Requirement:
         req = Requirement(raw)
         if req.name == "pyramids-core":
             return req
-    raise AssertionError(f"pyramids-cuda declares no pyramids-core requirement; saw {reqs!r}")
+    raise AssertionError(
+        f"pyramids-cuda declares no pyramids-core requirement; saw {reqs!r}"
+    )
 
 
 def test_core_floor_requires_the_seam_release():
@@ -77,7 +79,9 @@ def test_core_floor_requires_the_seam_release():
     has no entry-point resolver, so the kernels are never reached. The floor must forbid it.
     """
     spec = _core_requirement().specifier
-    assert spec.contains(SEAM_RELEASE), f"floor must admit {SEAM_RELEASE}; specifier is {str(spec)!r}"
+    assert spec.contains(SEAM_RELEASE), (
+        f"floor must admit {SEAM_RELEASE}; specifier is {str(spec)!r}"
+    )
     assert not spec.contains(LAST_SEAMLESS), (
         f"floor must exclude {LAST_SEAMLESS} (no gpu_backend seam); specifier is {str(spec)!r}"
     )
@@ -97,8 +101,16 @@ def test_published_core_resolves_the_plugin_and_both_op_tags(monkeypatch):
 
     focal = _gpu_backend.require_gpu_method("focal_gpu", "focal box_mean")
     cube = _gpu_backend.require_gpu_method("cube_reduce_gpu", "cube mann_kendall")
-    assert focal is not None and focal.__self__ is backend and focal.__name__ == "focal_gpu"
-    assert cube is not None and cube.__self__ is backend and cube.__name__ == "cube_reduce_gpu"
+    assert (
+        focal is not None
+        and focal.__self__ is backend
+        and focal.__name__ == "focal_gpu"
+    )
+    assert (
+        cube is not None
+        and cube.__self__ is backend
+        and cube.__name__ == "cube_reduce_gpu"
+    )
 
 
 def test_seam_declines_cleanly_without_a_device(monkeypatch):
@@ -111,7 +123,9 @@ def test_seam_declines_cleanly_without_a_device(monkeypatch):
 
     assert _gpu_backend.require_gpu_backend() is None
     assert _gpu_backend.require_gpu_method("focal_gpu", "focal box_mean") is None
-    assert _gpu_backend.require_gpu_method("cube_reduce_gpu", "cube mann_kendall") is None
+    assert (
+        _gpu_backend.require_gpu_method("cube_reduce_gpu", "cube mann_kendall") is None
+    )
 
 
 def test_focal_mean_composes_through_core_public_api(monkeypatch):
@@ -178,5 +192,7 @@ def test_focal_mean_offloads_to_the_plugin_on_a_real_device(monkeypatch):
     monkeypatch.setattr(backend, "focal_gpu", spy)
     gpu = np.asarray(ds.analysis.focal_mean(radius=1))
 
-    assert "box_mean" in seen_ops, "core never routed focal_mean to the plugin kernel on a real device"
+    assert "box_mean" in seen_ops, (
+        "core never routed focal_mean to the plugin kernel on a real device"
+    )
     assert np.allclose(gpu, cpu, rtol=1e-6, atol=1e-6)
