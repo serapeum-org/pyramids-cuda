@@ -25,8 +25,9 @@ classifiers = [
 
 # No GDAL: the plugin inherits pyramids-core's vendored copy, and a second libgdal would ABI-clash.
 dependencies = [
-    # Bump this to the first core release shipping the pyramids.gpu_backend seam, before a kernel calls it.
-    "pyramids-core>=0.84.0",
+    # 0.87.0 is the first core release shipping the pyramids.gpu_backend seam (entry-point resolver +
+    # kernel-call-site dispatch); an older core has no socket for the kernels, so this is the real floor.
+    "pyramids-core>=0.87.0",
     "numpy>=2.0.0",
     # The GPU runtime. This is the CUDA backend, so a plain `pip install pyramids-cuda` must come with a
     # working GPU path — not an extra the user has to know to ask for.

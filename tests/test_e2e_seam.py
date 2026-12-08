@@ -146,7 +146,7 @@ def test_cube_reduction_composes_through_core_public_api(monkeypatch):
 
     assert isinstance(result, Dataset)
     assert result.band_count == 4
-    stats = np.asarray(result.read_array())
+    stats = np.asarray(result.io.read_array())
     assert np.isfinite(stats).all()
     tau, _p, direction, _sens = stats
     assert np.allclose(tau, 0.0)
